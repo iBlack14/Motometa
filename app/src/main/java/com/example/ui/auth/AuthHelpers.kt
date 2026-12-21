@@ -105,7 +105,7 @@ fun safeFirebaseAuth(context: Context? = null): FirebaseAuth? {
                     val hasApiKey = appCtx.resources.getIdentifier("google_api_key", "string", appCtx.packageName) != 0
                     val hasProjectId = appCtx.resources.getIdentifier("project_id", "string", appCtx.packageName) != 0
                     lastAuthInitError =
-                        "FirebaseApp=null (appId=$hasAppId, apiKey=$hasApiKey, projectId=$hasProjectId, pkg=${appCtx.packageName})"
+                        "Falta google-services.json en el APK (appId=$hasAppId, apiKey=$hasApiKey, projectId=$hasProjectId). Colócalo en app/ y vuelve a compilar."
                     Log.e("Auth", lastAuthInitError!!)
                     return null
                 }
