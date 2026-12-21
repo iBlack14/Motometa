@@ -14,8 +14,12 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import android.content.pm.PackageManager
+import android.os.Build
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -132,6 +136,114 @@ fun signOutFromFirebase(
                 Firebase.auth.signOut()
                 onSignOutComplete()
             }
+        }
+    }
+}
+
+/**
+ * Detects whether Google Play Services (GMS) is installed and enabled on the device.
+ * Returns false on HMS-only Huawei devices where Credential Manager cannot show Google accounts.
+ */
+fun isGooglePlayServicesInstalled(context: Context): Boolean {
+    return try {
+        val pm = context.packageManager
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getApplicationInfo("com.google.android.gms", PackageManager.ApplicationInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getApplicationInfo("com.google.android.gms", 0)
+        }
+        info.enabled
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/**
+ * Checks if this device is likely a Huawei / Honor device without Google Play Services.
+ */
+fun isHuaweiDevice(): Boolean {
+    val mfr = Build.MANUFACTURER.orEmpty()
+    val brand = Build.BRAND.orEmpty()
+    return mfr.equals("HUAWEI", ignoreCase = true) ||
+        brand.equals("HUAWEI", ignoreCase = true) ||
+        brand.equals("HONOR", ignoreCase = true)
+}
+
+/**
+ * Browser-based Google OAuth sign-in via Firebase Auth's OAuthProvider.
+ * Works on Huawei / HMS devices that do not ship Google Play Services, using the system browser
+ * (such as Huawei Browser) and the already-enabled Google identity provider in Firebase.
+ */
+fun onBrowserGoogleSignInClicked(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope,
+    onAuthCancelled: () -> Unit = {}
+) {
+    val activity = context.findActivity() ?: run {
+        onAuthError("No se pudo abrir el navegador desde esta pantalla.")
+        return
+    }
+
+    val provider = OAuthProvider.newBuilder("google.com")
+        .addCustomParameter("prompt", "select_account")
+        .build()
+
+    scope.launch {
+        try {
+            val pending = Firebase.auth.pendingAuthResult
+            if (pending != null) {
+                pending.await()
+                onAuthSuccess()
+                return@launch
+            }
+            Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            val code = e.errorCode
+            if (code == "ERROR_WEB_CONTEXT_CANCELED" || code == "ERROR_WEB_CONTEXT_ALREADY_PRESENTED") {
+                Log.w("Auth", "Browser OAuth cancelled or already active: $code", e)
+                onAuthCancelled()
+            } else {
+                Log.e("Auth", "Browser OAuth failed: $code", e)
+                onAuthError(
+                    "No se pudo completar el acceso por navegador. Verifica tu conexión o si este dispositivo tiene acceso a Google."
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("Auth", "Browser OAuth error", e)
+            val msg = e.localizedMessage.orEmpty()
+            if (msg.contains("cancel", ignoreCase = true)) {
+                onAuthCancelled()
+            } else {
+                onAuthError("No se pudo abrir el inicio de sesión en el navegador.")
+            }
+        }
+    }
+}
+
+/**
+ * Completes a pending browser OAuth sign-in if Android recreated the Activity while the browser was open.
+ */
+fun resumePendingBrowserSignIn(
+    scope: CoroutineScope,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit
+) {
+    val pending = Firebase.auth.pendingAuthResult ?: return
+    scope.launch {
+        try {
+            pending.await()
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Auth", "Pending browser OAuth failed: ${e.message}")
+            onAuthError("No se pudo completar el inicio de sesión en el navegador.")
         }
     }
 }

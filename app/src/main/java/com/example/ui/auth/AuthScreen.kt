@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,13 +33,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -85,6 +92,7 @@ private val AuthElectricBlue = Color(0xFF2693FF)
 private val AuthCyanRim = Color(0xFF56C3FF)
 private val AuthMutedText = Color(0xFF9FB0C7)
 private val AuthErrorRose = Color(0xFFFF6B81)
+private val AuthAmberNotice = Color(0xFFF6C453)
 
 @Composable
 fun AuthScreen(
@@ -94,6 +102,8 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val hasGms = remember(context) { isGooglePlayServicesInstalled(context) }
+    val onHuawei = remember { isHuaweiDevice() }
 
     // Keep system status/nav bar icons bright white while this dark hero login screen is displayed
     DisposableEffect(view) {
@@ -109,42 +119,89 @@ fun AuthScreen(
         }
     }
 
-    var isLoading by remember { mutableStateOf(false) }
+    var isGoogleLoading by remember { mutableStateOf(false) }
+    var isBrowserLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showNoGoogleDialog by remember { mutableStateOf(false) }
     var attemptedAuto by remember { mutableStateOf(false) }
+
+    val isBusy = isGoogleLoading || isBrowserLoading
 
     LaunchedEffect(credentialManager) {
         if (!attemptedAuto) {
             attemptedAuto = true
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
+            resumePendingBrowserSignIn(
+                scope = scope,
                 onAuthSuccess = onAuthSuccess,
-                onUnauthenticated = {},
-                scope = scope
+                onAuthError = { msg -> errorMessage = msg }
             )
+            if (hasGms) {
+                attemptAutoSignIn(
+                    context = context,
+                    credentialManager = credentialManager,
+                    onAuthSuccess = onAuthSuccess,
+                    onUnauthenticated = {},
+                    scope = scope
+                )
+            }
         }
     }
 
     fun launchGoogleSignIn() {
-        if (isLoading) return
-        isLoading = true
+        if (isBusy) return
+        if (!hasGms) {
+            // On HMS-only Huawei devices without Google Play Services, route straight to browser OAuth
+            isBrowserLoading = true
+            errorMessage = null
+            onBrowserGoogleSignInClicked(
+                context = context,
+                onAuthSuccess = {
+                    isBrowserLoading = false
+                    onAuthSuccess()
+                },
+                onAuthError = { msg ->
+                    isBrowserLoading = false
+                    errorMessage = msg
+                },
+                scope = scope,
+                onAuthCancelled = { isBrowserLoading = false }
+            )
+            return
+        }
+        isGoogleLoading = true
         errorMessage = null
         onGoogleSignInClicked(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = {
-                isLoading = false
+                isGoogleLoading = false
                 onAuthSuccess()
             },
             onAuthError = { msg ->
-                isLoading = false
+                isGoogleLoading = false
                 errorMessage = msg
             },
             scope = scope,
-            onAuthCancelled = {
-                isLoading = false
-            }
+            onAuthCancelled = { isGoogleLoading = false }
+        )
+    }
+
+    fun launchBrowserSignIn() {
+        if (isBusy) return
+        isBrowserLoading = true
+        errorMessage = null
+        onBrowserGoogleSignInClicked(
+            context = context,
+            onAuthSuccess = {
+                isBrowserLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isBrowserLoading = false
+                errorMessage = msg
+            },
+            scope = scope,
+            onAuthCancelled = { isBrowserLoading = false }
         )
     }
 
@@ -155,7 +212,7 @@ fun AuthScreen(
             .fillMaxSize()
             .background(AuthObsidianBottom)
     ) {
-        val heroHeight = (maxHeight * 0.46f).coerceIn(290.dp, 420.dp)
+        val heroHeight = (maxHeight * 0.42f).coerceIn(260.dp, 390.dp)
         val waveOverlap = 44.dp
 
         Column(
@@ -198,7 +255,7 @@ fun AuthScreen(
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(horizontal = 24.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(26.dp)
+                    verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {
                     MotoMetaWordmarkLogo(
                         onDarkBackground = true,
@@ -214,7 +271,7 @@ fun AuthScreen(
                             letterSpacing = (-0.8).sp
                         ),
                         color = Color.White,
-                        modifier = Modifier.padding(top = 8.dp)
+                        modifier = Modifier.padding(top = 6.dp)
                     )
                 }
 
@@ -245,32 +302,30 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 460.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Header Row: "Iniciar sesión" + glowing cloud badge
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Iniciar sesión",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 27.sp
-                                ),
-                                color = Color.White
-                            )
-                            Text(
-                                text = "Conecta tu cuenta de Google para respaldar tu progreso.",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-                                color = AuthMutedText
-                            )
-                        }
+                    // Header Row: "Iniciar sesión"
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Iniciar sesión",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 27.sp
+                            ),
+                            color = Color.White
+                        )
+                        Text(
+                            text = if (!hasGms) {
+                                "Equipo sin Google Play detectado: usa el acceso por navegador."
+                            } else {
+                                "Elige cómo entrar para respaldar tu garaje en la nube."
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
+                            color = if (!hasGms) AuthAmberNotice else AuthMutedText
+                        )
                     }
 
-                    // Cloud Sync Feature Highlights
+                    // Compact Cloud Sync Feature Highlights
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         CloudBenefitRow(
                             icon = Icons.Outlined.CloudDone,
@@ -279,13 +334,8 @@ fun AuthScreen(
                         )
                         CloudBenefitRow(
                             icon = Icons.Outlined.Devices,
-                            title = "Disponible en cualquier equipo",
-                            subtitle = "Recupera todo al instante con tu cuenta de Google."
-                        )
-                        CloudBenefitRow(
-                            icon = Icons.Outlined.VerifiedUser,
-                            title = "Acceso privado y seguro",
-                            subtitle = "Solo tú puedes ver y editar tus registros."
+                            title = "Compatible con Android y Huawei",
+                            subtitle = "Accede directo con Google o por tu navegador."
                         )
                     }
 
@@ -307,16 +357,85 @@ fun AuthScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
 
-                    // Signature Brushed-Metallic Ignition Button + Glowing Power Sphere
+                    // Signature Brushed-Metallic Primary Button
                     MetallicIgnitionButton(
-                        text = if (isLoading) "Conectando..." else "Continuar con Google",
-                        isLoading = isLoading,
+                        text = when {
+                            isGoogleLoading -> "Conectando..."
+                            isBrowserLoading && !hasGms -> "Abriendo navegador..."
+                            !hasGms -> "Entrar por navegador (Huawei)"
+                            else -> "Continuar con Google"
+                        },
+                        isLoading = isGoogleLoading || (isBrowserLoading && !hasGms),
+                        enabled = !isBusy,
                         onClick = ::launchGoogleSignIn
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    // Secondary Real Browser OAuth Option for Huawei / Non-GMS devices
+                    if (hasGms) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = AuthCardBorder
+                            )
+                            Text(
+                                text = if (onHuawei) "O EN HUAWEI" else "O BIEN",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = AuthMutedText
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = AuthCardBorder
+                            )
+                        }
+
+                        BrowserSignInButton(
+                            text = if (isBrowserLoading) "Abriendo navegador..." else "Entrar por navegador (Huawei)",
+                            subtitle = "Sin Google Play Services",
+                            isLoading = isBrowserLoading,
+                            enabled = !isBusy,
+                            onClick = ::launchBrowserSignIn
+                        )
+                    }
+
+                    // Honest help link for users who don't have a Google account at all (Huawei ID / email)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button) { showNoGoogleDialog = true }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 8.dp)
+                            .testTag("no_google_account_help_button"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.HelpOutline,
+                            contentDescription = null,
+                            tint = AuthCyanRim,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "¿Solo usas Huawei ID o no tienes Google?",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = AuthCyanRim
+                        )
+                    }
 
                     // Bottom Cloud Security Badge
                     Row(
@@ -327,20 +446,141 @@ fun AuthScreen(
                         Icon(
                             imageVector = Icons.Outlined.VerifiedUser,
                             contentDescription = null,
-                            tint = AuthCyanRim.copy(alpha = 0.90f),
-                            modifier = Modifier.size(18.dp)
+                            tint = AuthCyanRim.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(7.dp))
                         Text(
                             text = "Datos sincronizados en tu nube segura",
                             style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium
                             ),
-                            color = Color.White.copy(alpha = 0.80f)
+                            color = Color.White.copy(alpha = 0.78f)
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (showNoGoogleDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoGoogleDialog = false },
+            containerColor = AuthCardBg,
+            titleContentColor = Color.White,
+            textContentColor = AuthMutedText,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Language,
+                    contentDescription = null,
+                    tint = AuthCyanRim
+                )
+            },
+            title = {
+                Text(
+                    text = "Acceso en equipos Huawei",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "• Si tienes cuenta de Google en un Huawei sin Google Play, usa «Entrar por navegador (Huawei)» para iniciar sesión desde el navegador del teléfono.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp, lineHeight = 19.sp),
+                        color = Color.White.copy(alpha = 0.88f)
+                    )
+                    Text(
+                        text = "• El acceso nativo con Huawei ID y con correo/contraseña aún no está habilitado en el servidor de la nube. Para activarlo, el administrador debe habilitar Correo/Contraseña en Firebase Console o vincular Huawei AppGallery Connect.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp, lineHeight = 19.sp),
+                        color = AuthMutedText
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showNoGoogleDialog = false },
+                    modifier = Modifier.testTag("close_huawei_help_dialog")
+                ) {
+                    Text(
+                        text = "Entendido",
+                        color = AuthCyanRim,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun BrowserSignInButton(
+    text: String,
+    subtitle: String,
+    isLoading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .pressScale(interaction, 0.975f)
+            .clip(CircleShape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .testTag("huawei_browser_sign_in_button"),
+        shape = CircleShape,
+        color = AuthCardBg,
+        border = BorderStroke(1.2.dp, AuthCyanRim.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = AuthCyanRim,
+                    strokeWidth = 2.2.dp
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Language,
+                    contentDescription = null,
+                    tint = AuthCyanRim,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.Start) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp
+                    ),
+                    color = Color.White
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = AuthMutedText
+                )
             }
         }
     }
@@ -360,13 +600,13 @@ private fun CloudBenefitRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(AuthElectricBlue.copy(alpha = 0.16f))
                     .border(1.dp, AuthCyanRim.copy(alpha = 0.45f), CircleShape),
@@ -376,18 +616,18 @@ private fun CloudBenefitRow(
                     imageVector = icon,
                     contentDescription = null,
                     tint = AuthCyanRim,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.5.sp
+                        fontSize = 14.sp
                     ),
                     color = Color.White
                 )
@@ -478,6 +718,7 @@ private fun WaveTransitionCap(modifier: Modifier = Modifier) {
 private fun MetallicIgnitionButton(
     text: String,
     isLoading: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -514,7 +755,7 @@ private fun MetallicIgnitionButton(
                 shape = CircleShape
             )
             .clickable(
-                enabled = !isLoading,
+                enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button
@@ -544,11 +785,11 @@ private fun MetallicIgnitionButton(
             text = text,
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 17.5.sp,
+                fontSize = 16.5.sp,
                 letterSpacing = (-0.2).sp
             ),
             color = Color(0xFF0A0F17),
-            modifier = Modifier.padding(end = 42.dp)
+            modifier = Modifier.padding(start = 14.dp, end = 52.dp)
         )
 
         // Glowing Electric-Blue Power Sphere Medallion anchored on right
@@ -589,7 +830,7 @@ private fun MetallicIgnitionButton(
             } else {
                 Icon(
                     imageVector = Icons.Rounded.PowerSettingsNew,
-                    contentDescription = "Continuar con Google",
+                    contentDescription = "Iniciar sesión",
                     tint = Color.White,
                     modifier = Modifier.size(25.dp)
                 )
