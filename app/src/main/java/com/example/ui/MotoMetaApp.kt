@@ -414,11 +414,13 @@ fun MotoMetaApp(
                                     MotorcycleEditorSheet(
                                         userId = currentUserId,
                                         existing = snapshot.motorcycle,
+                                        currencyCode = snapshot.profile.currencyCode,
                                         isSaving = isSaving,
                                         onDismiss = { showMotoSheet = false },
-                                        onSave = { name, brand, model, year, cc, price, color, notes, thumb ->
+                                        onSave = { name, brand, model, year, cc, price, color, notes, thumb, currency ->
                                             viewModel.saveMotorcycle(
                                                 name, brand, model, year, cc, price, color, notes, thumb,
+                                                currencyCode = currency,
                                                 onSuccess = {
                                                     photoRevision++
                                                     showMotoSheet = false
@@ -432,18 +434,25 @@ fun MotoMetaApp(
                                     val target = editingGoal
                                     GoalEditorSheet(
                                         existing = target,
+                                        currencyCode = snapshot.profile.currencyCode,
                                         isSaving = isSaving,
                                         onDismiss = {
                                             showGoalEditor = false
                                             editingGoal = null
                                         },
-                                        onSave = { title, cat, amount, date, notes ->
+                                        onSave = { title, cat, amount, date, notes, currency ->
                                             if (target == null) {
-                                                viewModel.createGoal(title, cat, amount, date, notes) {
+                                                viewModel.createGoal(
+                                                    title, cat, amount, date, notes,
+                                                    currencyCode = currency
+                                                ) {
                                                     showGoalEditor = false
                                                 }
                                             } else {
-                                                viewModel.updateGoal(target.id, title, cat, amount, date, notes) {
+                                                viewModel.updateGoal(
+                                                    target.id, title, cat, amount, date, notes,
+                                                    currencyCode = currency
+                                                ) {
                                                     showGoalEditor = false
                                                     editingGoal = null
                                                 }

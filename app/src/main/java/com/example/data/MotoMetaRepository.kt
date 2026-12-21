@@ -105,7 +105,7 @@ class MotoMetaRepository(
                 mapOf(
                     "userId" to uid,
                     "monthlyTarget" to DEFAULT_MONTHLY_TARGET,
-                    "currencyCode" to CurrencyOption.USD.code,
+                    "currencyCode" to CurrencyOption.PEN.code,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -140,6 +140,34 @@ class MotoMetaRepository(
                 mapOf(
                     "userId" to uid,
                     "monthlyTarget" to monthlyTarget,
+                    "currencyCode" to validCurrency,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun updateUserCurrency(currencyCode: String): Result<Unit> = runMutation(
+        operationType = OperationType.UPDATE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}" }
+    ) {
+        val uid = requireUserId()
+        val validCurrency = CurrencyOption.fromCode(currencyCode).code
+        val ref = userDoc(uid)
+        val snap = ref.get().await()
+        if (snap.exists()) {
+            ref.update(
+                mapOf(
+                    "currencyCode" to validCurrency,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "monthlyTarget" to DEFAULT_MONTHLY_TARGET,
                     "currencyCode" to validCurrency,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -217,6 +245,69 @@ class MotoMetaRepository(
                 payload["photoThumbnailBase64"] = safeThumb
             }
             ref.set(payload).await()
+        }
+        syncPrimaryMotoGoal(uid = uid, motoName = cleanName, targetPrice = targetPrice)
+    }
+
+    /**
+     * Ensures a user who has already configured a motorcycle target price has a matching
+     * primary MOTO savings goal so progress, deposits, and the Goals tab stay in sync.
+     */
+    suspend fun ensurePrimaryMotoGoal(moto: Motorcycle): Result<Unit> = runMutation(
+        operationType = OperationType.WRITE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/goals/$PRIMARY_MOTO_GOAL_ID" }
+    ) {
+        if (moto.targetPrice <= 0.0) return@runMutation
+        val uid = requireUserId()
+        val safeName = moto.name.trim().ifBlank { "Mi moto" }.take(60)
+        val existingAnyGoal = goalsCol(uid).limit(1).get().await()
+        if (existingAnyGoal.isEmpty) {
+            val goalRef = goalsCol(uid).document(PRIMARY_MOTO_GOAL_ID)
+            goalRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "title" to safeName,
+                    "category" to GoalCategory.MOTO.name,
+                    "targetAmount" to moto.targetPrice,
+                    "savedAmount" to 0.0,
+                    "targetDate" to "",
+                    "notes" to "Meta principal de tu moto",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    private suspend fun syncPrimaryMotoGoal(uid: String, motoName: String, targetPrice: Double) {
+        if (targetPrice <= 0.0) return
+        val goalRef = goalsCol(uid).document(PRIMARY_MOTO_GOAL_ID)
+        val goalSnap = goalRef.get().await()
+        if (goalSnap.exists()) {
+            goalRef.update(
+                mapOf(
+                    "title" to motoName.take(60),
+                    "targetAmount" to targetPrice,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            val existingAnyGoal = goalsCol(uid).limit(1).get().await()
+            if (existingAnyGoal.isEmpty) {
+                goalRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "title" to motoName.take(60),
+                        "category" to GoalCategory.MOTO.name,
+                        "targetAmount" to targetPrice,
+                        "savedAmount" to 0.0,
+                        "targetDate" to "",
+                        "notes" to "Meta principal de tu moto",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
         }
     }
 
@@ -431,6 +522,7 @@ class MotoMetaRepository(
 
     companion object {
         const val PRIMARY_MOTO_ID = "primary"
+        const val PRIMARY_MOTO_GOAL_ID = "primary_moto_goal"
         const val DEFAULT_MONTHLY_TARGET = 500.0
         const val MAX_AMOUNT = 100_000_000.0
         const val MAX_THUMB_BASE64 = 160_000

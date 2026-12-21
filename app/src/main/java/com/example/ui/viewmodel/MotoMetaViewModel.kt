@@ -75,6 +75,9 @@ class MotoMetaViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    @Volatile
+    private var attemptedMotoGoalSync = false
+
     init {
         viewModelScope.launch {
             repository.ensureUserProfileExists()
@@ -124,10 +127,16 @@ class MotoMetaViewModel(
         if (anyLoading) return@combine UiState.Loading
 
         val profile = (profileState as UiState.Success).data
-            ?: UserProfile(userId = currentUserId, monthlyTarget = 500.0, currencyCode = CurrencyOption.USD.code)
+            ?: UserProfile(userId = currentUserId, monthlyTarget = 500.0, currencyCode = CurrencyOption.PEN.code)
         val moto = (motoState as UiState.Success).data
         val goals = (goalsState as UiState.Success).data
             .sortedByDescending { it.createdAtMillis }
+        if (!attemptedMotoGoalSync && moto != null && moto.targetPrice > 0.0 && goals.isEmpty()) {
+            attemptedMotoGoalSync = true
+            viewModelScope.launch {
+                repository.ensurePrimaryMotoGoal(moto)
+            }
+        }
         val deposits = (depositsState as UiState.Success).data
             .sortedWith(
                 compareByDescending<SavingsDeposit> { it.year }
@@ -255,10 +264,11 @@ class MotoMetaViewModel(
         color: String,
         notes: String,
         photoThumbnailBase64: String?,
+        currencyCode: String? = null,
         onSuccess: () -> Unit = {}
     ) {
         runMutation("Tu moto se guardó en la nube") {
-            repository.saveMotorcycle(
+            val motoResult = repository.saveMotorcycle(
                 name = name,
                 brand = brand,
                 model = model,
@@ -268,7 +278,12 @@ class MotoMetaViewModel(
                 color = color,
                 notes = notes,
                 photoThumbnailBase64 = photoThumbnailBase64
-            ).also { if (it.isSuccess) onSuccess() }
+            )
+            if (motoResult.isSuccess && !currencyCode.isNullOrBlank()) {
+                val currResult = repository.updateUserCurrency(currencyCode)
+                if (currResult.isFailure) return@runMutation currResult
+            }
+            motoResult.also { if (it.isSuccess) onSuccess() }
         }
     }
 
@@ -278,11 +293,15 @@ class MotoMetaViewModel(
         targetAmount: Double,
         targetDate: String,
         notes: String,
+        currencyCode: String? = null,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isSaving.value = true
             val result = repository.createGoal(title, category, targetAmount, targetDate, notes)
+            if (result.isSuccess && !currencyCode.isNullOrBlank()) {
+                repository.updateUserCurrency(currencyCode)
+            }
             _isSaving.value = false
             result.onSuccess {
                 _messages.tryEmit("Meta creada")
@@ -300,12 +319,16 @@ class MotoMetaViewModel(
         targetAmount: Double,
         targetDate: String,
         notes: String,
+        currencyCode: String? = null,
         onSuccess: () -> Unit = {}
     ) {
         runMutation("Meta actualizada") {
-            repository.updateGoal(goalId, title, category, targetAmount, targetDate, notes).also {
-                if (it.isSuccess) onSuccess()
+            val goalResult = repository.updateGoal(goalId, title, category, targetAmount, targetDate, notes)
+            if (goalResult.isSuccess && !currencyCode.isNullOrBlank()) {
+                val currResult = repository.updateUserCurrency(currencyCode)
+                if (currResult.isFailure) return@runMutation currResult
             }
+            goalResult.also { if (it.isSuccess) onSuccess() }
         }
     }
 

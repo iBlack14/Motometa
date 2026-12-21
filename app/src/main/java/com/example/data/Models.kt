@@ -30,18 +30,20 @@ enum class GoalCategory(val labelEs: String) {
     }
 }
 
-enum class CurrencyOption(val code: String, val symbol: String, val labelEs: String) {
-    USD("USD", "$", "USD • Dólar"),
-    MXN("MXN", "$", "MXN • Peso mexicano"),
-    COP("COP", "$", "COP • Peso colombiano"),
-    EUR("EUR", "€", "EUR • Euro"),
-    ARS("ARS", "$", "ARS • Peso argentino"),
-    CLP("CLP", "$", "CLP • Peso chileno"),
-    PEN("PEN", "S/", "PEN • Sol peruano");
+enum class CurrencyOption(val code: String, val symbol: String, val labelEs: String, val shortLabelEs: String) {
+    PEN("PEN", "S/", "PEN • Soles", "S/ Soles"),
+    USD("USD", "$", "USD • Dólares", "$ Dólares"),
+    MXN("MXN", "$", "MXN • Peso mexicano", "$ MXN"),
+    COP("COP", "$", "COP • Peso colombiano", "$ COP"),
+    EUR("EUR", "€", "EUR • Euro", "€ EUR"),
+    ARS("ARS", "$", "ARS • Peso argentino", "$ ARS"),
+    CLP("CLP", "$", "CLP • Peso chileno", "$ CLP");
 
     companion object {
+        val primaryCurrencies: List<CurrencyOption> = listOf(PEN, USD)
+
         fun fromCode(code: String): CurrencyOption =
-            entries.firstOrNull { it.code == code } ?: USD
+            entries.firstOrNull { it.code == code } ?: PEN
     }
 }
 
@@ -50,7 +52,7 @@ enum class CurrencyOption(val code: String, val symbol: String, val labelEs: Str
 data class UserProfile(
     val userId: String = "",
     val monthlyTarget: Double = 500.0,
-    val currencyCode: String = CurrencyOption.USD.code,
+    val currencyCode: String = CurrencyOption.PEN.code,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -183,7 +185,11 @@ fun formatCurrency(amount: Double, currencyCode: String, showDecimals: Boolean =
         minimumFractionDigits = if (showDecimals) 2 else 0
     }
     val formatted = nf.format(amount)
-    return if (currency.code == "EUR") "$formatted ${currency.symbol}" else "${currency.symbol}$formatted"
+    return when (currency.code) {
+        "EUR" -> "$formatted ${currency.symbol}"
+        "PEN" -> "${currency.symbol} $formatted"
+        else -> "${currency.symbol}$formatted"
+    }
 }
 
 fun formatCompactCurrency(amount: Double, currencyCode: String): String {

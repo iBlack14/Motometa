@@ -84,11 +84,91 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Calendar
 
+@Composable
+private fun CurrencyToggleRow(
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "Moneda",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CurrencyOption.primaryCurrencies.forEach { opt ->
+                val selected = selectedCode == opt.code
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelect(opt.code) },
+                    label = {
+                        Text(
+                            text = opt.shortLabelEs,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("currency_chip_${opt.code}")
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CurrencyOption.entries
+                .filterNot { it in CurrencyOption.primaryCurrencies }
+                .forEach { opt ->
+                    val selected = selectedCode == opt.code
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelect(opt.code) },
+                        label = {
+                            Text(
+                                text = opt.labelEs,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                maxLines = 1
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("currency_chip_${opt.code}")
+                    )
+                }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MotorcycleEditorSheet(
     userId: String,
     existing: Motorcycle?,
+    currencyCode: String = CurrencyOption.PEN.code,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (
@@ -100,7 +180,8 @@ fun MotorcycleEditorSheet(
         targetPrice: Double,
         color: String,
         notes: String,
-        photoThumbBase64: String?
+        photoThumbBase64: String?,
+        currencyCode: String
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -113,6 +194,9 @@ fun MotorcycleEditorSheet(
     var yearText by remember(existing) { mutableStateOf((existing?.year ?: 2026L).toString()) }
     var ccText by remember(existing) { mutableStateOf(existing?.engineCc?.takeIf { it > 0 }?.toString() ?: "") }
     var priceText by remember(existing) { mutableStateOf(existing?.targetPrice?.takeIf { it > 0 }?.toInt()?.toString() ?: "") }
+    var selectedCurrency by remember(currencyCode) {
+        mutableStateOf(CurrencyOption.fromCode(currencyCode).code)
+    }
     var colorText by remember(existing) { mutableStateOf(existing?.color ?: "") }
     var notesText by remember(existing) { mutableStateOf(existing?.notes ?: "") }
     var previewUri by remember { mutableStateOf<Uri?>(null) }
@@ -289,6 +373,10 @@ fun MotorcycleEditorSheet(
                     modifier = Modifier.weight(1f)
                 )
             }
+            CurrencyToggleRow(
+                selectedCode = selectedCurrency,
+                onSelect = { selectedCurrency = it }
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -296,7 +384,7 @@ fun MotorcycleEditorSheet(
                 OutlinedTextField(
                     value = priceText,
                     onValueChange = { priceText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(11) },
-                    label = { Text("Precio meta") },
+                    label = { Text("Precio meta (${CurrencyOption.fromCode(selectedCurrency).symbol})") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1.2f).testTag("moto_price_input")
@@ -344,7 +432,8 @@ fun MotorcycleEditorSheet(
                             validationError = null
                             onSave(
                                 name, brand, model, parsedYear, parsedCc,
-                                parsedPrice, colorText, notesText, pendingThumbBase64
+                                parsedPrice, colorText, notesText, pendingThumbBase64,
+                                selectedCurrency
                             )
                         }
                     }
@@ -370,14 +459,25 @@ fun MotorcycleEditorSheet(
 @Composable
 fun GoalEditorSheet(
     existing: SavingsGoal?,
+    currencyCode: String = CurrencyOption.PEN.code,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onSave: (title: String, category: GoalCategory, target: Double, date: String, notes: String) -> Unit,
+    onSave: (
+        title: String,
+        category: GoalCategory,
+        target: Double,
+        date: String,
+        notes: String,
+        currencyCode: String
+    ) -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var category by remember(existing) { mutableStateOf(existing?.categoryEnum ?: GoalCategory.MOTO) }
+    var selectedCurrency by remember(currencyCode) {
+        mutableStateOf(CurrencyOption.fromCode(currencyCode).code)
+    }
     var targetText by remember(existing) {
         mutableStateOf(existing?.targetAmount?.takeIf { it > 0 }?.toInt()?.toString() ?: "")
     }
@@ -443,10 +543,15 @@ fun GoalEditorSheet(
                 }
             }
 
+            CurrencyToggleRow(
+                selectedCode = selectedCurrency,
+                onSelect = { selectedCurrency = it }
+            )
+
             OutlinedTextField(
                 value = targetText,
                 onValueChange = { targetText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(11) },
-                label = { Text("Monto objetivo") },
+                label = { Text("Monto objetivo (${CurrencyOption.fromCode(selectedCurrency).symbol})") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth().testTag("goal_target_input")
@@ -484,7 +589,7 @@ fun GoalEditorSheet(
                             errorMsg = "Usa el formato de fecha AAAA-MM-DD."
                         else -> {
                             errorMsg = null
-                            onSave(title, category, parsed, cleanDate, notesText)
+                            onSave(title, category, parsed, cleanDate, notesText, selectedCurrency)
                         }
                     }
                 },
@@ -893,32 +998,19 @@ fun ProfileSettingsSheet(
                 }
             }
 
+            CurrencyToggleRow(
+                selectedCode = currencyCode,
+                onSelect = { currencyCode = it }
+            )
+
             OutlinedTextField(
                 value = monthlyText,
                 onValueChange = { monthlyText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(11) },
-                label = { Text("Meta de ahorro mensual") },
+                label = { Text("Meta de ahorro mensual (${CurrencyOption.fromCode(currencyCode).symbol})") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth().testTag("monthly_target_input")
             )
-
-            Text(
-                text = "Moneda",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CurrencyOption.entries.forEach { opt ->
-                    FilterChip(
-                        selected = currencyCode == opt.code,
-                        onClick = { currencyCode = opt.code },
-                        label = { Text(opt.labelEs) }
-                    )
-                }
-            }
 
             errorMsg?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

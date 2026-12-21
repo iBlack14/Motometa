@@ -341,8 +341,9 @@ fun DashboardScreen(
                         currencyCode = currency
                     )
 
+                    val needsFirstGoal = snapshot.goals.isEmpty() && (moto == null || moto.targetPrice <= 0.0)
                     Button(
-                        onClick = if (snapshot.goals.isEmpty()) onCreateGoal else onQuickDeposit,
+                        onClick = if (needsFirstGoal) onCreateGoal else onQuickDeposit,
                         shape = MaterialTheme.shapes.medium,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -354,13 +355,13 @@ fun DashboardScreen(
                             .testTag("dashboard_primary_cta")
                     ) {
                         Icon(
-                            imageVector = if (snapshot.goals.isEmpty()) Icons.Rounded.Flag else Icons.Rounded.Add,
+                            imageVector = if (needsFirstGoal) Icons.Rounded.Flag else Icons.Rounded.Add,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.size(8.dp))
                         Text(
-                            text = if (snapshot.goals.isEmpty()) "Crear mi primera meta" else "Registrar ahorro",
+                            text = if (needsFirstGoal) "Crear mi primera meta" else "Registrar ahorro",
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
