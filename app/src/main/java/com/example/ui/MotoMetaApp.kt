@@ -42,9 +42,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -78,6 +77,8 @@ import com.example.ui.components.FloatingDockItem
 import com.example.ui.components.FloatingNavDock
 import com.example.ui.components.MotoMetaIsotipo
 import com.example.ui.components.MotoMetaWordmarkLogo
+import com.example.ui.components.MotoToastData
+import com.example.ui.components.MotoToastHost
 import com.example.ui.components.ambientCockpitGlow
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GoalsScreen
@@ -86,6 +87,7 @@ import com.example.ui.sheets.DepositSheet
 import com.example.ui.sheets.GoalDetailSheet
 import com.example.ui.sheets.GoalEditorSheet
 import com.example.ui.sheets.MotorcycleEditorSheet
+import com.example.ui.sheets.PaymentAccountsSheet
 import com.example.ui.sheets.ProfileSettingsSheet
 import com.example.ui.viewmodel.MotoMetaViewModel
 
@@ -137,12 +139,15 @@ fun MotoMetaApp(
     )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val paymentAccounts by viewModel.paymentAccounts.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
+    var activeToast by remember { mutableStateOf<MotoToastData?>(null) }
+    var nextToastId by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { message ->
-            snackbarHostState.showSnackbar(message)
+            nextToastId++
+            activeToast = MotoToastData(id = nextToastId.toLong(), message = message)
         }
     }
 
@@ -156,6 +161,7 @@ fun MotoMetaApp(
     var showDepositSheet by remember { mutableStateOf(false) }
     var depositPreselectedGoalId by remember { mutableStateOf<String?>(null) }
     var showProfileSheet by remember { mutableStateOf(false) }
+    var showPaymentAccountsSheet by remember { mutableStateOf(false) }
 
     if (currentTab != MotoTab.HOME) {
         BackHandler { currentTab = MotoTab.HOME }
@@ -214,12 +220,6 @@ fun MotoMetaApp(
                     modifier = Modifier.fillMaxSize(),
                     contentWindowInsets = WindowInsets.statusBars,
                     containerColor = Color.Transparent,
-                    snackbarHost = {
-                        SnackbarHost(
-                            hostState = snackbarHostState,
-                            modifier = Modifier.padding(bottom = if (useRail) 12.dp else 92.dp)
-                        )
-                    },
                     topBar = {
                         TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(
@@ -515,10 +515,23 @@ fun MotoMetaApp(
                                 }
 
                                 if (showProfileSheet) {
+                                    val isGoogleAccount = remember(currentUser) {
+                                        currentUser.providerData.any { it.providerId == "google.com" }
+                                    }
                                     ProfileSettingsSheet(
+                                        userId = currentUserId,
                                         userEmail = currentUser.email,
                                         userName = currentUser.displayName,
+                                        userPhotoUrl = currentUser.photoUrl?.toString(),
+                                        isGoogleAccount = isGoogleAccount,
                                         profile = snapshot.profile,
+                                        motorcycle = snapshot.motorcycle,
+                                        totalSaved = snapshot.totalSaved,
+                                        primaryTargetPrice = snapshot.primaryTargetPrice,
+                                        goalsCount = snapshot.goals.size,
+                                        depositsCount = snapshot.deposits.size,
+                                        paymentAccountsCount = paymentAccounts.size,
+                                        photoRevision = photoRevision,
                                         isSaving = isSaving,
                                         onDismiss = { showProfileSheet = false },
                                         onSavePreferences = { monthly, currency ->
@@ -530,10 +543,39 @@ fun MotoMetaApp(
                                             showProfileSheet = false
                                             showMotoSheet = true
                                         },
+                                        onOpenPaymentAccounts = {
+                                            showProfileSheet = false
+                                            showPaymentAccountsSheet = true
+                                        },
                                         onSignOut = {
                                             showProfileSheet = false
                                             onSignOut()
                                         }
+                                    )
+                                }
+
+                                if (showPaymentAccountsSheet) {
+                                    PaymentAccountsSheet(
+                                        accounts = paymentAccounts,
+                                        defaultCurrencyCode = snapshot.profile.currencyCode,
+                                        isSaving = isSaving,
+                                        onDismiss = { showPaymentAccountsSheet = false },
+                                        onSaveAccount = { id, type, label, holder, number, interbank, currency, notes, qr, onSuccess ->
+                                            viewModel.savePaymentAccount(
+                                                existingId = id,
+                                                type = type,
+                                                label = label,
+                                                holderName = holder,
+                                                accountNumber = number,
+                                                interbankCode = interbank,
+                                                currencyCode = currency,
+                                                notes = notes,
+                                                qrBase64 = qr,
+                                                onSuccess = onSuccess
+                                            )
+                                        },
+                                        onDeleteAccount = viewModel::deletePaymentAccount,
+                                        onNotify = viewModel::notifyMessage
                                     )
                                 }
                             }
@@ -565,6 +607,16 @@ fun MotoMetaApp(
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }
+
+                // Floating top-pill notification toast (never overlaps CTA or dock)
+                MotoToastHost(
+                    toast = activeToast,
+                    onDismiss = { activeToast = null },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
             }
         }
     }

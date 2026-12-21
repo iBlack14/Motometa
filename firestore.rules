@@ -40,6 +40,10 @@ service cloud.firestore {
       return currency in ['USD', 'MXN', 'COP', 'EUR', 'ARS', 'CLP', 'PEN'];
     }
 
+    function isValidPaymentAccountType(type) {
+      return type in ['YAPE', 'PLIN', 'BANK', 'WALLET', 'OTHER'];
+    }
+
     // --- Schema Validation Helpers ---
     function isValidUserProfile(data) {
       return data.userId is string &&
@@ -93,6 +97,21 @@ service cloud.firestore {
              data.month is int && data.month >= 1 && data.month <= 12 &&
              data.day is int && data.day >= 1 && data.day <= 31 &&
              (!('note' in data) || (data.note is string && data.note.size() <= 180)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPaymentAccount(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.type is string && isValidPaymentAccountType(data.type) &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 50 &&
+             data.currencyCode is string && isValidCurrency(data.currencyCode) &&
+             (!('holderName' in data) || (data.holderName is string && data.holderName.size() <= 80)) &&
+             (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 60)) &&
+             (!('interbankCode' in data) || (data.interbankCode is string && data.interbankCode.size() <= 60)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 180)) &&
+             (!('qrBase64' in data) || (data.qrBase64 is string && data.qrBase64.size() <= 160000)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -184,6 +203,27 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(depositId);
+      }
+
+      // Payment Accounts & QR subcollection
+      match /paymentAccounts/{accountId} {
+        allow get: if isOwner(userId) && isValidId(accountId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(accountId) &&
+                         incoming().keys().hasAll(['userId', 'type', 'label', 'currencyCode', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'type', 'label', 'holderName', 'accountNumber', 'interbankCode', 'currencyCode', 'notes', 'qrBase64', 'createdAt', 'updatedAt']) &&
+                         isValidPaymentAccount(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(accountId) &&
+                         isValidPaymentAccount(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'label', 'holderName', 'accountNumber', 'interbankCode', 'currencyCode', 'notes', 'qrBase64', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(accountId);
       }
     }
   }

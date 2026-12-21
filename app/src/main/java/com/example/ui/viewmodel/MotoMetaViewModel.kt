@@ -8,6 +8,8 @@ import com.example.data.GoalCategory
 import com.example.data.MonthlyPoint
 import com.example.data.MotoMetaRepository
 import com.example.data.Motorcycle
+import com.example.data.PaymentAccount
+import com.example.data.PaymentAccountType
 import com.example.data.SavingsDeposit
 import com.example.data.SavingsGoal
 import com.example.data.UiState
@@ -107,6 +109,14 @@ class MotoMetaViewModel(
             .map<List<SavingsDeposit>, UiState<List<SavingsDeposit>>> { UiState.Success(it) }
             .catch { error -> emit(handleFlowError(error, "No se pudieron cargar tus aportes.")) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val paymentAccounts: StateFlow<List<PaymentAccount>> =
+        repository.observePaymentAccounts()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val uiState: StateFlow<UiState<MotoMetaDashboardSnapshot>> = combine(
         profileFlow,
@@ -364,6 +374,46 @@ class MotoMetaViewModel(
         runMutation("Aporte eliminado") {
             repository.deleteDeposit(deposit)
         }
+    }
+
+    fun savePaymentAccount(
+        existingId: String?,
+        type: PaymentAccountType,
+        label: String,
+        holderName: String,
+        accountNumber: String,
+        interbankCode: String,
+        currencyCode: String,
+        notes: String,
+        qrBase64: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val message = if (existingId == null) "Cuenta guardada" else "Cuenta actualizada"
+        runMutation(message) {
+            repository.savePaymentAccount(
+                existingId = existingId,
+                type = type,
+                label = label,
+                holderName = holderName,
+                accountNumber = accountNumber,
+                interbankCode = interbankCode,
+                currencyCode = currencyCode,
+                notes = notes,
+                qrBase64 = qrBase64
+            ).also { if (it.isSuccess) onSuccess() }
+        }
+    }
+
+    fun deletePaymentAccount(accountId: String, onSuccess: () -> Unit = {}) {
+        runMutation("Cuenta eliminada") {
+            repository.deletePaymentAccount(accountId).also {
+                if (it.isSuccess) onSuccess()
+            }
+        }
+    }
+
+    fun notifyMessage(message: String) {
+        _messages.tryEmit(message)
     }
 
     private fun runMutation(successMessage: String, block: suspend () -> Result<Unit>) {

@@ -91,6 +91,7 @@ import com.example.data.SavingsDeposit
 import com.example.data.SavingsGoal
 import com.example.data.UserProfile
 import com.example.data.formatCurrency
+import com.example.data.formatEditableAmount
 import com.example.ui.components.DepositRow
 import com.example.ui.components.accentColor
 import com.example.ui.components.icon
@@ -135,7 +136,7 @@ fun MotorcycleEditorSheet(
     }
     var ccText by remember(existing) { mutableStateOf(existing?.engineCc?.takeIf { it > 0 }?.toString() ?: "") }
     var priceText by remember(existing) {
-        mutableStateOf(existing?.targetPrice?.takeIf { it > 0 }?.toInt()?.toString() ?: "")
+        mutableStateOf(existing?.targetPrice?.let { formatEditableAmount(it) } ?: "")
     }
     var selectedCurrency by remember(currencyCode) { mutableStateOf(CurrencyOption.fromCode(currencyCode).code) }
     var colorText by remember(existing) { mutableStateOf(existing?.color ?: "") }
@@ -439,7 +440,7 @@ fun GoalEditorSheet(
     var category by remember(existing) { mutableStateOf(existing?.categoryEnum ?: GoalCategory.MOTO) }
     var selectedCurrency by remember(currencyCode) { mutableStateOf(CurrencyOption.fromCode(currencyCode).code) }
     var targetText by remember(existing) {
-        mutableStateOf(existing?.targetAmount?.takeIf { it > 0 }?.toInt()?.toString() ?: "")
+        mutableStateOf(existing?.targetAmount?.let { formatEditableAmount(it) } ?: "")
     }
     var dateText by remember(existing) { mutableStateOf(existing?.targetDate ?: "") }
     var notesText by remember(existing) { mutableStateOf(existing?.notes ?: "") }
@@ -1146,200 +1147,4 @@ private fun DetailStat(
 
 // ===========================================================================
 // Profile & preferences
-// ===========================================================================
 
-@Composable
-fun ProfileSettingsSheet(
-    userEmail: String?,
-    userName: String?,
-    profile: UserProfile,
-    isSaving: Boolean,
-    onDismiss: () -> Unit,
-    onSavePreferences: (monthlyTarget: Double, currencyCode: String) -> Unit,
-    onEditMotorcycle: () -> Unit,
-    onSignOut: () -> Unit
-) {
-    var monthlyText by remember(profile) {
-        mutableStateOf(profile.monthlyTarget.takeIf { it > 0 }?.toLong()?.toString() ?: "")
-    }
-    var currencyCode by remember(profile) { mutableStateOf(profile.currencyCode) }
-    var showErrors by remember { mutableStateOf(false) }
-
-    val parsed = monthlyText.toDoubleOrNull() ?: 0.0
-    val monthlyError = if (showErrors && parsed <= 0.0) "Ingresa una meta mensual mayor a 0" else null
-    val displayName = userName?.takeIf { it.isNotBlank() } ?: "Mi cuenta"
-    val initial = (userName?.firstOrNull() ?: userEmail?.firstOrNull() ?: 'M').uppercaseChar()
-    val hasChanges = parsed != profile.monthlyTarget || currencyCode != profile.currencyCode
-
-    MotoFormSheet(
-        onDismiss = onDismiss,
-        header = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        initial.toString(),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        displayName,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!userEmail.isNullOrBlank()) {
-                        Text(
-                            userEmail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.CloudDone,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            "Sincronizado en la nube",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "Cerrar",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        },
-        bottomBar = {
-            SheetPrimaryButton(
-                text = "Guardar preferencias",
-                icon = Icons.Rounded.CheckCircle,
-                loading = isSaving,
-                enabled = hasChanges,
-                onClick = {
-                    showErrors = true
-                    if (parsed > 0.0) onSavePreferences(parsed, currencyCode)
-                }
-            )
-        }
-    ) {
-        FormSection(title = "Moneda", hint = "Se usa en toda la app") {
-            CurrencySelector(selectedCode = currencyCode, onSelect = { currencyCode = it })
-        }
-
-        FormSection(title = "Meta mensual", hint = "Cuánto quieres ahorrar cada mes") {
-            AmountInput(
-                value = monthlyText,
-                onValueChange = { monthlyText = it },
-                currencyCode = currencyCode,
-                label = "Ahorro mensual",
-                errorText = monthlyError,
-                modifier = Modifier.testTag("monthly_target_input")
-            )
-            val presets = listOf(300, 500, 800, 1000, 1500)
-            QuickPickRow(
-                options = presets.map { p -> formatCurrency(p.toDouble(), currencyCode) to { monthlyText = p.toString() } },
-                selectedIndex = presets.indexOfFirst { it.toDouble() == parsed }.takeIf { it >= 0 }
-            )
-        }
-
-        FormSection(title = "Tu garaje") {
-            SettingsRow(
-                icon = Icons.Rounded.TwoWheeler,
-                title = "Mi moto",
-                subtitle = "Editar foto, ficha y precio",
-                onClick = onEditMotorcycle
-            )
-        }
-
-        FormSection(title = "Sesión") {
-            SettingsRow(
-                icon = Icons.AutoMirrored.Rounded.Logout,
-                title = "Cerrar sesión",
-                subtitle = null,
-                tint = MaterialTheme.colorScheme.error,
-                onClick = onSignOut,
-                modifier = Modifier.testTag("sign_out_button")
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.colorScheme.primary
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(tint.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (tint == MaterialTheme.colorScheme.error) tint else MaterialTheme.colorScheme.onSurface
-                )
-                if (subtitle != null) {
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Icon(
-                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}

@@ -28,6 +28,7 @@ class MotoMetaRepository(
     private fun motoDoc(uid: String) = userDoc(uid).collection("motorcycles").document(PRIMARY_MOTO_ID)
     private fun goalsCol(uid: String) = userDoc(uid).collection("goals")
     private fun depositsCol(uid: String) = userDoc(uid).collection("deposits")
+    private fun paymentAccountsCol(uid: String) = userDoc(uid).collection("paymentAccounts")
 
     fun observeUserProfile(): Flow<UserProfile?> = flow {
         val uid = requireUserId()
@@ -85,6 +86,23 @@ class MotoMetaRepository(
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(SavingsDeposit::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamErrorIfStillSignedIn(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observePaymentAccounts(): Flow<List<PaymentAccount>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/paymentAccounts"
+        emitAll(
+            paymentAccountsCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PaymentAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAtMillis }
                 }
                 .catch { error ->
                     logStreamErrorIfStillSignedIn(uid, error, OperationType.LIST, path)
@@ -488,6 +506,83 @@ class MotoMetaRepository(
             }
             transaction.delete(depositRef)
         }.await()
+    }
+
+    suspend fun savePaymentAccount(
+        existingId: String?,
+        type: PaymentAccountType,
+        label: String,
+        holderName: String,
+        accountNumber: String,
+        interbankCode: String,
+        currencyCode: String,
+        notes: String,
+        qrBase64: String
+    ): Result<Unit> = runMutation(
+        operationType = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
+        pathProvider = {
+            val uid = auth.currentUser?.uid ?: "unauthenticated"
+            if (existingId.isNullOrBlank()) "users/$uid/paymentAccounts"
+            else "users/$uid/paymentAccounts/$existingId"
+        }
+    ) {
+        val uid = requireUserId()
+        val cleanLabel = label.trim().ifBlank { type.defaultLabel }.take(50)
+        val cleanHolder = holderName.trim().take(80)
+        val cleanNumber = accountNumber.trim().take(60)
+        val cleanInterbank = interbankCode.trim().take(60)
+        val cleanCurrency = CurrencyOption.fromCode(currencyCode).code
+        val cleanNotes = notes.trim().take(180)
+        val cleanQr = qrBase64.trim()
+        require(cleanNumber.isNotBlank() || cleanInterbank.isNotBlank() || cleanQr.isNotBlank()) {
+            "Agrega un número de cuenta o una imagen QR."
+        }
+        require(cleanQr.length <= MAX_THUMB_BASE64) {
+            "La imagen QR es demasiado pesada."
+        }
+
+        if (existingId.isNullOrBlank()) {
+            val docRef = paymentAccountsCol(uid).document()
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "type" to type.name,
+                    "label" to cleanLabel,
+                    "holderName" to cleanHolder,
+                    "accountNumber" to cleanNumber,
+                    "interbankCode" to cleanInterbank,
+                    "currencyCode" to cleanCurrency,
+                    "notes" to cleanNotes,
+                    "qrBase64" to cleanQr,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            val docRef = paymentAccountsCol(uid).document(existingId)
+            docRef.update(
+                mapOf(
+                    "type" to type.name,
+                    "label" to cleanLabel,
+                    "holderName" to cleanHolder,
+                    "accountNumber" to cleanNumber,
+                    "interbankCode" to cleanInterbank,
+                    "currencyCode" to cleanCurrency,
+                    "notes" to cleanNotes,
+                    "qrBase64" to cleanQr,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun deletePaymentAccount(accountId: String): Result<Unit> = runMutation(
+        operationType = OperationType.DELETE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/paymentAccounts/$accountId" }
+    ) {
+        val uid = requireUserId()
+        require(accountId.isNotBlank()) { "Cuenta inválida." }
+        paymentAccountsCol(uid).document(accountId).delete().await()
     }
 
     private fun logStreamErrorIfStillSignedIn(

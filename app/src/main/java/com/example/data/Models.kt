@@ -7,7 +7,9 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.round
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -146,6 +148,45 @@ data class SavingsDeposit(
         get() = updatedAt?.toDate()?.time ?: 0L
 }
 
+enum class PaymentAccountType(val labelEs: String, val defaultLabel: String) {
+    YAPE("Yape", "Yape"),
+    PLIN("Plin", "Plin"),
+    BANK("Banco", "Cuenta bancaria"),
+    WALLET("Billetera", "Billetera digital"),
+    OTHER("Otra", "Otra cuenta");
+
+    companion object {
+        fun fromRaw(raw: String): PaymentAccountType =
+            entries.firstOrNull { it.name == raw } ?: BANK
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PaymentAccount(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val type: String = PaymentAccountType.BANK.name,
+    val label: String = "",
+    val holderName: String = "",
+    val accountNumber: String = "",
+    val interbankCode: String = "",
+    val currencyCode: String = CurrencyOption.PEN.code,
+    val notes: String = "",
+    val qrBase64: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val typeEnum: PaymentAccountType
+        get() = PaymentAccountType.fromRaw(type)
+
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
+
+    val updatedAtMillis: Long
+        get() = updatedAt?.toDate()?.time ?: 0L
+}
+
 data class MonthlyPoint(
     val month: Int,
     val shortLabel: String,
@@ -180,9 +221,11 @@ fun monthFullName(month: Int): String =
 
 fun formatCurrency(amount: Double, currencyCode: String, showDecimals: Boolean = false): String {
     val currency = CurrencyOption.fromCode(currencyCode)
+    val hasDecimals = abs(amount - round(amount)) >= 0.005
+    val displayDecimals = showDecimals || hasDecimals
     val nf = NumberFormat.getNumberInstance(Locale.US).apply {
-        maximumFractionDigits = if (showDecimals) 2 else 0
-        minimumFractionDigits = if (showDecimals) 2 else 0
+        maximumFractionDigits = if (displayDecimals) 2 else 0
+        minimumFractionDigits = if (displayDecimals) 2 else 0
     }
     val formatted = nf.format(amount)
     return when (currency.code) {
@@ -194,12 +237,26 @@ fun formatCurrency(amount: Double, currencyCode: String, showDecimals: Boolean =
 
 fun formatCompactCurrency(amount: Double, currencyCode: String): String {
     val currency = CurrencyOption.fromCode(currencyCode)
+    val hasDecimals = abs(amount - round(amount)) >= 0.005
     val suffix = when {
         amount >= 1_000_000 -> String.format(Locale.US, "%.1fM", amount / 1_000_000.0)
         amount >= 1_000 -> String.format(Locale.US, "%.1fk", amount / 1_000.0).replace(".0k", "k")
+        hasDecimals -> String.format(Locale.US, "%.2f", amount)
         else -> String.format(Locale.US, "%.0f", amount)
     }
     return if (currency.code == "EUR") "$suffix${currency.symbol}" else "${currency.symbol}$suffix"
+}
+
+/**
+ * Formats an existing monetary value for text-field editing without stripping cents.
+ */
+fun formatEditableAmount(amount: Double): String {
+    if (amount <= 0.0) return ""
+    return if (abs(amount - round(amount)) >= 0.005) {
+        String.format(Locale.US, "%.2f", amount)
+    } else {
+        round(amount).toLong().toString()
+    }
 }
 
 fun estimateMonthsRemaining(remaining: Double, monthlyPace: Double): Int? {

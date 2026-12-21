@@ -213,13 +213,21 @@ fun AnimatedCurrencyText(
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    val targetHasDecimals = kotlin.math.abs(amount - kotlin.math.round(amount)) >= 0.005
     val animatedVal by animateFloatAsState(
         targetValue = amount.toFloat(),
         animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
         label = "odometer_currency"
     )
+    val displayAmount = if (kotlin.math.abs(animatedVal.toDouble() - amount) < 0.01) {
+        amount
+    } else if (targetHasDecimals) {
+        animatedVal.toDouble()
+    } else {
+        kotlin.math.round(animatedVal.toDouble())
+    }
     Text(
-        text = formatCurrency(animatedVal.toDouble(), currencyCode),
+        text = formatCurrency(displayAmount, currencyCode, showDecimals = targetHasDecimals),
         style = style.copy(fontFeatureSettings = "tnum"),
         color = color,
         modifier = modifier
