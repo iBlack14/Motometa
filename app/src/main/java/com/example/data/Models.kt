@@ -1,0 +1,167 @@
+package com.example.data
+
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.ceil
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class GoalCategory(val labelEs: String) {
+    MOTO("Moto"),
+    GEAR("Equipo y casco"),
+    ACCESSORIES("Accesorios"),
+    EXHAUST("Escape y mods"),
+    MAINTENANCE("Mantenimiento"),
+    INSURANCE("Seguro y papeles"),
+    OTHER("Otros");
+
+    companion object {
+        fun fromRaw(raw: String): GoalCategory =
+            entries.firstOrNull { it.name == raw } ?: OTHER
+    }
+}
+
+enum class CurrencyOption(val code: String, val symbol: String, val labelEs: String) {
+    USD("USD", "$", "USD • Dólar"),
+    MXN("MXN", "$", "MXN • Peso mexicano"),
+    COP("COP", "$", "COP • Peso colombiano"),
+    EUR("EUR", "€", "EUR • Euro"),
+    ARS("ARS", "$", "ARS • Peso argentino"),
+    CLP("CLP", "$", "CLP • Peso chileno"),
+    PEN("PEN", "S/", "PEN • Sol peruano");
+
+    companion object {
+        fun fromCode(code: String): CurrencyOption =
+            entries.firstOrNull { it.code == code } ?: USD
+    }
+}
+
+data class UserProfile(
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val monthlyTarget: Double = 500.0,
+    val currencyCode: String = CurrencyOption.USD.code,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+)
+
+data class Motorcycle(
+    val userId: String = "",
+    val name: String = "",
+    val brand: String = "",
+    val model: String = "",
+    val year: Long = 2026L,
+    val engineCc: Long = 0L,
+    val targetPrice: Double = 0.0,
+    val color: String = "",
+    val notes: String = "",
+    val photoThumbnailBase64: String = "",
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+)
+
+data class SavingsGoal(
+    val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val category: String = GoalCategory.MOTO.name,
+    val targetAmount: Double = 0.0,
+    val savedAmount: Double = 0.0,
+    val targetDate: String = "",
+    val notes: String = "",
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+) {
+    val categoryEnum: GoalCategory
+        get() = GoalCategory.fromRaw(category)
+
+    val progressFraction: Float
+        get() = if (targetAmount <= 0.0) 0f else (savedAmount / targetAmount).toFloat().coerceIn(0f, 1f)
+
+    val remainingAmount: Double
+        get() = (targetAmount - savedAmount).coerceAtLeast(0.0)
+
+    val completed: Boolean
+        get() = targetAmount > 0.0 && savedAmount >= targetAmount
+}
+
+data class SavingsDeposit(
+    val id: String = "",
+    val userId: String = "",
+    val goalId: String = "",
+    val goalTitle: String = "",
+    val category: String = GoalCategory.MOTO.name,
+    val amount: Double = 0.0,
+    val year: Long = 2026L,
+    val month: Long = 1L,
+    val day: Long = 1L,
+    val note: String = "",
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+) {
+    val categoryEnum: GoalCategory
+        get() = GoalCategory.fromRaw(category)
+}
+
+data class MonthlyPoint(
+    val month: Int,
+    val shortLabel: String,
+    val fullLabel: String,
+    val amount: Double,
+    val cumulativeAmount: Double,
+    val depositCount: Int
+)
+
+data class CategoryBreakdown(
+    val category: GoalCategory,
+    val saved: Double,
+    val target: Double,
+    val shareFraction: Float
+)
+
+private val SPANISH_MONTHS_SHORT = listOf(
+    "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+    "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"
+)
+
+private val SPANISH_MONTHS_FULL = listOf(
+    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+)
+
+fun monthShortName(month: Int): String =
+    SPANISH_MONTHS_SHORT.getOrElse(month - 1) { "—" }
+
+fun monthFullName(month: Int): String =
+    SPANISH_MONTHS_FULL.getOrElse(month - 1) { "—" }
+
+fun formatCurrency(amount: Double, currencyCode: String, showDecimals: Boolean = false): String {
+    val currency = CurrencyOption.fromCode(currencyCode)
+    val nf = NumberFormat.getNumberInstance(Locale.US).apply {
+        maximumFractionDigits = if (showDecimals) 2 else 0
+        minimumFractionDigits = if (showDecimals) 2 else 0
+    }
+    val formatted = nf.format(amount)
+    return if (currency.code == "EUR") "$formatted ${currency.symbol}" else "${currency.symbol}$formatted"
+}
+
+fun formatCompactCurrency(amount: Double, currencyCode: String): String {
+    val currency = CurrencyOption.fromCode(currencyCode)
+    val suffix = when {
+        amount >= 1_000_000 -> String.format(Locale.US, "%.1fM", amount / 1_000_000.0)
+        amount >= 1_000 -> String.format(Locale.US, "%.1fk", amount / 1_000.0).replace(".0k", "k")
+        else -> String.format(Locale.US, "%.0f", amount)
+    }
+    return if (currency.code == "EUR") "$suffix${currency.symbol}" else "${currency.symbol}$suffix"
+}
+
+fun estimateMonthsRemaining(remaining: Double, monthlyPace: Double): Int? {
+    if (remaining <= 0.0) return 0
+    if (monthlyPace <= 0.0) return null
+    return ceil(remaining / monthlyPace).toInt()
+}

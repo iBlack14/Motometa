@@ -1,0 +1,103 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User savings preferences including monthly target and currency code.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "monthlyTarget": { "type": "number", "description": "Monthly savings target amount (> 0)." },
+        "currencyCode": {
+          "type": "string",
+          "enum": ["USD", "MXN", "COP", "EUR", "ARS", "CLP", "PEN"],
+          "description": "Display currency code."
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "monthlyTarget", "currencyCode", "createdAt", "updatedAt"]
+    },
+    "Motorcycle": {
+      "title": "Motorcycle",
+      "description": "User's dream or current motorcycle details and compressed photo thumbnail.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Display nickname or bike name (1-60 chars)." },
+        "brand": { "type": "string", "description": "Manufacturer brand (1-40 chars)." },
+        "model": { "type": "string", "description": "Model name (1-50 chars)." },
+        "year": { "type": "integer", "description": "Model year (1950-2035)." },
+        "engineCc": { "type": "integer", "description": "Engine displacement in cc (0-3500)." },
+        "targetPrice": { "type": "number", "description": "Target purchase price (> 0)." },
+        "color": { "type": "string", "description": "Optional exterior color (0-40 chars)." },
+        "notes": { "type": "string", "description": "Optional bike notes (0-300 chars)." },
+        "photoThumbnailBase64": { "type": "string", "description": "Optional compressed JPEG thumbnail as base64 (<= 160000 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "brand", "model", "year", "engineCc", "targetPrice", "createdAt", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Individual savings goal related to the user's motorcycle.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "title": { "type": "string", "description": "Goal title (1-60 chars)." },
+        "category": {
+          "type": "string",
+          "enum": ["MOTO", "GEAR", "ACCESSORIES", "EXHAUST", "MAINTENANCE", "INSURANCE", "OTHER"],
+          "description": "Savings category."
+        },
+        "targetAmount": { "type": "number", "description": "Target amount (> 0)." },
+        "savedAmount": { "type": "number", "description": "Accumulated saved amount (>= 0)." },
+        "targetDate": { "type": "string", "description": "Optional target date in YYYY-MM-DD format." },
+        "notes": { "type": "string", "description": "Optional notes (0-240 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "category", "targetAmount", "savedAmount", "createdAt", "updatedAt"]
+    },
+    "SavingsDeposit": {
+      "title": "SavingsDeposit",
+      "description": "Monthly savings deposit entry tied to a SavingsGoal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "goalId": { "type": "string", "description": "Document ID of the associated SavingsGoal." },
+        "goalTitle": { "type": "string", "description": "Denormalized goal title (1-60 chars)." },
+        "category": {
+          "type": "string",
+          "enum": ["MOTO", "GEAR", "ACCESSORIES", "EXHAUST", "MAINTENANCE", "INSURANCE", "OTHER"],
+          "description": "Denormalized savings category."
+        },
+        "amount": { "type": "number", "description": "Deposit amount (> 0)." },
+        "year": { "type": "integer", "description": "Calendar year (2000-2100)." },
+        "month": { "type": "integer", "description": "Calendar month (1-12)." },
+        "day": { "type": "integer", "description": "Calendar day (1-31)." },
+        "note": { "type": "string", "description": "Optional deposit note (0-180 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "goalId", "goalTitle", "category", "amount", "year", "month", "day", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User preferences for monthly savings goal and currency."
+    },
+    "/users/{userId}/motorcycles/{motoId}": {
+      "schema": { "$ref": "#/entities/Motorcycle" },
+      "description": "User's motorcycle profile and photo thumbnail."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "User's motorcycle savings goals."
+    },
+    "/users/{userId}/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/SavingsDeposit" },
+      "description": "User's savings deposit records for monthly charts and history."
+    }
+  }
+}

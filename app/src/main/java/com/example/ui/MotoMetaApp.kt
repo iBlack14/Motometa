@@ -1,0 +1,553 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.ActiveSessionUser
+import com.example.data.LocalAuthRepository
+import com.example.data.MotoMetaDatabase
+import com.example.data.MotoMetaRepository
+import com.example.data.SavingsGoal
+import com.example.data.UiState
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import com.example.ui.components.FloatingDockItem
+import com.example.ui.components.FloatingNavDock
+import com.example.ui.components.MotoMetaIsotipo
+import com.example.ui.components.MotoMetaWordmarkLogo
+import com.example.ui.components.ambientCockpitGlow
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.GoalsScreen
+import com.example.ui.screens.ProgressScreen
+import com.example.ui.sheets.DepositSheet
+import com.example.ui.sheets.GoalDetailSheet
+import com.example.ui.sheets.GoalEditorSheet
+import com.example.ui.sheets.MotorcycleEditorSheet
+import com.example.ui.sheets.ProfileSettingsSheet
+import com.example.ui.viewmodel.MotoMetaViewModel
+
+private enum class MotoTab(
+    val label: String,
+    val activeIcon: ImageVector,
+    val inactiveIcon: ImageVector,
+    val testTag: String
+) {
+    HOME("Inicio", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+    GOALS("Metas", Icons.Rounded.Flag, Icons.Outlined.Flag, "nav_goals"),
+    PROGRESS("Progreso", Icons.Rounded.AutoGraph, Icons.Outlined.AutoGraph, "nav_progress")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MotoMetaApp(
+    currentUser: ActiveSessionUser,
+    database: MotoMetaDatabase,
+    authRepository: LocalAuthRepository,
+    onSignOut: () -> Unit
+) {
+    val currentUserId = currentUser.id
+    val viewModel: MotoMetaViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                MotoMetaViewModel(
+                    repository = MotoMetaRepository(database, currentUserId),
+                    authRepository = authRepository,
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    var currentTab by remember { mutableStateOf(MotoTab.HOME) }
+    var photoRevision by remember { mutableIntStateOf(0) }
+
+    var showMotoSheet by remember { mutableStateOf(false) }
+    var showGoalEditor by remember { mutableStateOf(false) }
+    var editingGoal by remember { mutableStateOf<SavingsGoal?>(null) }
+    var detailGoalId by remember { mutableStateOf<String?>(null) }
+    var showDepositSheet by remember { mutableStateOf(false) }
+    var depositPreselectedGoalId by remember { mutableStateOf<String?>(null) }
+    var showProfileSheet by remember { mutableStateOf(false) }
+
+    if (currentTab != MotoTab.HOME) {
+        BackHandler { currentTab = MotoTab.HOME }
+    }
+
+    val dockItems = remember {
+        MotoTab.entries.map {
+            FloatingDockItem(
+                id = it.name,
+                label = it.label,
+                activeIcon = it.activeIcon,
+                inactiveIcon = it.inactiveIcon,
+                testTag = it.testTag
+            )
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .ambientCockpitGlow()
+    ) {
+        val useRail = maxWidth >= 600.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (useRail) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    MotoTab.entries.forEach { tab ->
+                        val selected = currentTab == tab
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { currentTab = tab },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.activeIcon else tab.inactiveIcon,
+                                    contentDescription = tab.label
+                                )
+                            },
+                            label = { Text(tab.label) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                            ),
+                            modifier = Modifier.testTag(tab.testTag)
+                        )
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    contentWindowInsets = WindowInsets.statusBars,
+                    containerColor = Color.Transparent,
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(bottom = if (useRail) 12.dp else 92.dp)
+                        )
+                    },
+                    topBar = {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                titleContentColor = MaterialTheme.colorScheme.onBackground
+                            ),
+                            title = {
+                                AnimatedContent(
+                                    targetState = currentTab,
+                                    transitionSpec = {
+                                        fadeIn(tween(220)) togetherWith fadeOut(tween(150))
+                                    },
+                                    label = "topbar_brand"
+                                ) { tab ->
+                                    if (tab == MotoTab.HOME) {
+                                        MotoMetaWordmarkLogo(
+                                            onDarkBackground = false,
+                                            height = 28.dp
+                                        )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            MotoMetaIsotipo(size = 28.dp)
+                                            Text(
+                                                text = when (tab) {
+                                                    MotoTab.GOALS -> "MIS METAS"
+                                                    MotoTab.PROGRESS -> "PROGRESO"
+                                                    MotoTab.HOME -> ""
+                                                },
+                                                style = MaterialTheme.typography.titleLarge.copy(
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = { showProfileSheet = true },
+                                    modifier = Modifier.testTag("open_profile_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountCircle,
+                                        contentDescription = "Cuenta y preferencias",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        )
+                    },
+                    floatingActionButton = {
+                        if (useRail && uiState is UiState.Success) {
+                            FloatingActionButton(
+                                onClick = {
+                                    val snap = (uiState as UiState.Success).data
+                                    if (currentTab == MotoTab.GOALS || snap.goals.isEmpty()) {
+                                        editingGoal = null
+                                        showGoalEditor = true
+                                    } else {
+                                        depositPreselectedGoalId = snap.goals.firstOrNull()?.id
+                                        showDepositSheet = true
+                                    }
+                                },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Acción rápida")
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        when (val state = uiState) {
+                            UiState.Loading -> {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                        Text(
+                                            text = "Cargando tu garaje...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            is UiState.Error -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            is UiState.Success -> {
+                                val snapshot = state.data
+                                val contentModifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 720.dp)
+
+                                // Smooth directional slide + fade transition between tabs
+                                AnimatedContent(
+                                    targetState = currentTab,
+                                    transitionSpec = {
+                                        val forward = targetState.ordinal >= initialState.ordinal
+                                        val slideOffset = { width: Int -> if (forward) width / 8 else -width / 8 }
+                                        (slideInHorizontally(
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            initialOffsetX = slideOffset
+                                        ) + fadeIn(tween(240))) togetherWith
+                                            (slideOutHorizontally(
+                                                animationSpec = tween(180),
+                                                targetOffsetX = { width -> if (forward) -width / 10 else width / 10 }
+                                            ) + fadeOut(tween(150)))
+                                    },
+                                    label = "tab_content_transition"
+                                ) { tab ->
+                                    when (tab) {
+                                        MotoTab.HOME -> DashboardScreen(
+                                            userId = currentUserId,
+                                            snapshot = snapshot,
+                                            photoRevision = photoRevision,
+                                            onEditMotorcycle = { showMotoSheet = true },
+                                            onQuickDeposit = {
+                                                depositPreselectedGoalId = snapshot.goals.firstOrNull()?.id
+                                                showDepositSheet = true
+                                            },
+                                            onOpenGoals = { currentTab = MotoTab.GOALS },
+                                            onOpenProgress = { currentTab = MotoTab.PROGRESS },
+                                            onCreateGoal = {
+                                                editingGoal = null
+                                                showGoalEditor = true
+                                            },
+                                            modifier = contentModifier
+                                        )
+                                        MotoTab.GOALS -> GoalsScreen(
+                                            snapshot = snapshot,
+                                            onCreateGoal = {
+                                                editingGoal = null
+                                                showGoalEditor = true
+                                            },
+                                            onOpenGoalDetail = { goal -> detailGoalId = goal.id },
+                                            onEditGoal = { goal ->
+                                                editingGoal = goal
+                                                showGoalEditor = true
+                                            },
+                                            onDepositToGoal = { goal ->
+                                                depositPreselectedGoalId = goal.id
+                                                showDepositSheet = true
+                                            },
+                                            modifier = contentModifier
+                                        )
+                                        MotoTab.PROGRESS -> ProgressScreen(
+                                            snapshot = snapshot,
+                                            onSelectYear = viewModel::selectYear,
+                                            onSelectMonth = viewModel::selectMonth,
+                                            onOpenSettings = { showProfileSheet = true },
+                                            onAddDeposit = {
+                                                depositPreselectedGoalId = snapshot.goals.firstOrNull()?.id
+                                                showDepositSheet = true
+                                            },
+                                            onDeleteDeposit = viewModel::deleteDeposit,
+                                            modifier = contentModifier
+                                        )
+                                    }
+                                }
+
+                                // --- Modal Sheets ---
+                                if (showMotoSheet) {
+                                    MotorcycleEditorSheet(
+                                        userId = currentUserId,
+                                        existing = snapshot.motorcycle,
+                                        isSaving = isSaving,
+                                        onDismiss = { showMotoSheet = false },
+                                        onSave = { name, brand, model, year, cc, price, color, notes, thumb ->
+                                            viewModel.saveMotorcycle(
+                                                name, brand, model, year, cc, price, color, notes, thumb,
+                                                onSuccess = {
+                                                    photoRevision++
+                                                    showMotoSheet = false
+                                                }
+                                            )
+                                        }
+                                    )
+                                }
+
+                                if (showGoalEditor) {
+                                    val target = editingGoal
+                                    GoalEditorSheet(
+                                        existing = target,
+                                        isSaving = isSaving,
+                                        onDismiss = {
+                                            showGoalEditor = false
+                                            editingGoal = null
+                                        },
+                                        onSave = { title, cat, amount, date, notes ->
+                                            if (target == null) {
+                                                viewModel.createGoal(title, cat, amount, date, notes) {
+                                                    showGoalEditor = false
+                                                }
+                                            } else {
+                                                viewModel.updateGoal(target.id, title, cat, amount, date, notes) {
+                                                    showGoalEditor = false
+                                                    editingGoal = null
+                                                }
+                                            }
+                                        },
+                                        onDelete = target?.let { g ->
+                                            {
+                                                viewModel.deleteGoal(g.id) {
+                                                    showGoalEditor = false
+                                                    editingGoal = null
+                                                    detailGoalId = null
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+
+                                val activeDetailGoal = detailGoalId?.let { id ->
+                                    snapshot.goals.firstOrNull { it.id == id }
+                                }
+                                if (activeDetailGoal != null) {
+                                    val goalDeposits = snapshot.deposits.filter { it.goalId == activeDetailGoal.id }
+                                    GoalDetailSheet(
+                                        goal = activeDetailGoal,
+                                        deposits = goalDeposits,
+                                        currencyCode = snapshot.profile.currencyCode,
+                                        onDismiss = { detailGoalId = null },
+                                        onAddDeposit = {
+                                            detailGoalId = null
+                                            depositPreselectedGoalId = activeDetailGoal.id
+                                            showDepositSheet = true
+                                        },
+                                        onEditGoal = {
+                                            detailGoalId = null
+                                            editingGoal = activeDetailGoal
+                                            showGoalEditor = true
+                                        },
+                                        onDeleteDeposit = viewModel::deleteDeposit
+                                    )
+                                }
+
+                                if (showDepositSheet) {
+                                    DepositSheet(
+                                        goals = snapshot.goals,
+                                        preselectedGoalId = depositPreselectedGoalId,
+                                        currencyCode = snapshot.profile.currencyCode,
+                                        isSaving = isSaving,
+                                        onDismiss = { showDepositSheet = false },
+                                        onCreateGoalRequested = {
+                                            showDepositSheet = false
+                                            editingGoal = null
+                                            showGoalEditor = true
+                                        },
+                                        onSave = { goalId, amount, yr, mo, day, note ->
+                                            viewModel.addDeposit(goalId, amount, yr, mo, day, note) {
+                                                showDepositSheet = false
+                                            }
+                                        }
+                                    )
+                                }
+
+                                if (showProfileSheet) {
+                                    ProfileSettingsSheet(
+                                        userEmail = snapshot.profile.email.ifBlank { currentUser.email },
+                                        userName = snapshot.profile.displayName.ifBlank { currentUser.displayName },
+                                        profile = snapshot.profile,
+                                        isSaving = isSaving,
+                                        onDismiss = { showProfileSheet = false },
+                                        onSavePreferences = { monthly, currency ->
+                                            viewModel.savePreferences(monthly, currency) {
+                                                showProfileSheet = false
+                                            }
+                                        },
+                                        onUpdateDisplayName = { newName ->
+                                            viewModel.updateDisplayName(newName)
+                                        },
+                                        onChangePassword = { currentPwd, newPwd, confirmPwd, onResult ->
+                                            viewModel.changePassword(currentPwd, newPwd, confirmPwd, onResult)
+                                        },
+                                        onEditMotorcycle = {
+                                            showProfileSheet = false
+                                            showMotoSheet = true
+                                        },
+                                        onSignOut = {
+                                            showProfileSheet = false
+                                            onSignOut()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Floating Pill Navigation Dock + Quick Action "+"
+                if (!useRail && uiState is UiState.Success) {
+                    val snapshot = (uiState as UiState.Success).data
+                    FloatingNavDock(
+                        items = dockItems,
+                        selectedIndex = currentTab.ordinal,
+                        onSelect = { idx -> currentTab = MotoTab.entries[idx] },
+                        onQuickAction = {
+                            if (currentTab == MotoTab.GOALS || snapshot.goals.isEmpty()) {
+                                editingGoal = null
+                                showGoalEditor = true
+                            } else {
+                                depositPreselectedGoalId = snapshot.goals.firstOrNull()?.id
+                                showDepositSheet = true
+                            }
+                        },
+                        quickActionContentDescription = if (currentTab == MotoTab.GOALS || snapshot.goals.isEmpty()) {
+                            "Crear nueva meta"
+                        } else {
+                            "Registrar ahorro"
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+            }
+        }
+    }
+}

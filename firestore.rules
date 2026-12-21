@@ -1,0 +1,190 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidCategory(category) {
+      return category in ['MOTO', 'GEAR', 'ACCESSORIES', 'EXHAUST', 'MAINTENANCE', 'INSURANCE', 'OTHER'];
+    }
+
+    function isValidCurrency(currency) {
+      return currency in ['USD', 'MXN', 'COP', 'EUR', 'ARS', 'CLP', 'PEN'];
+    }
+
+    // --- Schema Validation Helpers ---
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.monthlyTarget is number &&
+             data.monthlyTarget > 0 &&
+             data.monthlyTarget <= 100000000 &&
+             data.currencyCode is string &&
+             isValidCurrency(data.currencyCode) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMotorcycle(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 40 &&
+             data.model is string && data.model.size() >= 1 && data.model.size() <= 50 &&
+             data.year is int && data.year >= 1950 && data.year <= 2035 &&
+             data.engineCc is int && data.engineCc >= 0 && data.engineCc <= 3500 &&
+             data.targetPrice is number && data.targetPrice > 0 && data.targetPrice <= 100000000 &&
+             (!('color' in data) || (data.color is string && data.color.size() <= 40)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+             (!('photoThumbnailBase64' in data) || (data.photoThumbnailBase64 is string && data.photoThumbnailBase64.size() <= 160000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGoal(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 100000000 &&
+             data.savedAmount is number && data.savedAmount >= 0 && data.savedAmount <= 100000000 &&
+             (!('targetDate' in data) || (data.targetDate is string && data.targetDate.size() <= 10 && (data.targetDate.size() == 0 || data.targetDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeposit(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidId(data.goalId) &&
+             data.goalTitle is string && data.goalTitle.size() >= 1 && data.goalTitle.size() <= 60 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+             data.year is int && data.year >= 2000 && data.year <= 2100 &&
+             data.month is int && data.month >= 1 && data.month <= 12 &&
+             data.day is int && data.day >= 1 && data.day <= 31 &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 180)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'monthlyTarget', 'currencyCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'monthlyTarget', 'currencyCode', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['monthlyTarget', 'currencyCode', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Motorcycles subcollection
+      match /motorcycles/{motoId} {
+        allow get: if isOwner(userId) && isValidId(motoId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(motoId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'brand', 'model', 'year', 'engineCc', 'targetPrice', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'brand', 'model', 'year', 'engineCc', 'targetPrice', 'color', 'notes', 'photoThumbnailBase64', 'createdAt', 'updatedAt']) &&
+                         isValidMotorcycle(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(motoId) &&
+                         isValidMotorcycle(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'brand', 'model', 'year', 'engineCc', 'targetPrice', 'color', 'notes', 'photoThumbnailBase64', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(motoId);
+      }
+
+      // Savings Goals subcollection
+      match /goals/{goalId} {
+        allow get: if isOwner(userId) && isValidId(goalId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(goalId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'category', 'targetAmount', 'savedAmount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'targetAmount', 'savedAmount', 'targetDate', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidGoal(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(goalId) &&
+                         isValidGoal(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt && (
+                           // Action: Edit goal metadata
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'targetAmount', 'targetDate', 'notes', 'updatedAt']) ||
+                           // Action: Adjust accumulated saved balance from deposit transaction
+                           incoming().diff(existing()).affectedKeys().hasOnly(['savedAmount', 'updatedAt'])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(goalId);
+      }
+
+      // Savings Deposits subcollection
+      match /deposits/{depositId} {
+        allow get: if isOwner(userId) && isValidId(depositId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(depositId) &&
+                         incoming().keys().hasAll(['userId', 'goalId', 'goalTitle', 'category', 'amount', 'year', 'month', 'day', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'goalId', 'goalTitle', 'category', 'amount', 'year', 'month', 'day', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidDeposit(incoming()) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/goals/$(incoming().goalId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(depositId) &&
+                         isValidDeposit(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().goalId == existing().goalId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(depositId);
+      }
+    }
+  }
+}

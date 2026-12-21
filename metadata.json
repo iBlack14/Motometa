@@ -1,0 +1,6 @@
+{
+  "name": "MotoMeta",
+  "description": "Aplicación de ahorro y metas para motos con perfil fotográfico, seguimiento mensual y gráficos en tema oscuro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
