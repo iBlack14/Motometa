@@ -61,16 +61,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.data.ActiveSessionUser
-import com.example.data.LocalAuthRepository
-import com.example.data.MotoMetaDatabase
+import com.example.R
 import com.example.data.MotoMetaRepository
 import com.example.data.SavingsGoal
 import com.example.data.UiState
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.components.FloatingDockItem
@@ -102,19 +103,19 @@ private enum class MotoTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MotoMetaApp(
-    currentUser: ActiveSessionUser,
-    database: MotoMetaDatabase,
-    authRepository: LocalAuthRepository,
+    currentUser: FirebaseUser,
     onSignOut: () -> Unit
 ) {
-    val currentUserId = currentUser.id
+    val context = LocalContext.current
+    val currentUserId = currentUser.uid
+    val databaseId = remember(context) { context.applicationContext.getString(R.string.firestore_database_id) }
+    val firestore = remember(databaseId) { FirebaseFirestore.getInstance(databaseId) }
     val viewModel: MotoMetaViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
             initializer {
                 MotoMetaViewModel(
-                    repository = MotoMetaRepository(database, currentUserId),
-                    authRepository = authRepository,
+                    repository = MotoMetaRepository(firestore),
                     currentUserId = currentUserId
                 )
             }
@@ -492,8 +493,8 @@ fun MotoMetaApp(
 
                                 if (showProfileSheet) {
                                     ProfileSettingsSheet(
-                                        userEmail = snapshot.profile.email.ifBlank { currentUser.email },
-                                        userName = snapshot.profile.displayName.ifBlank { currentUser.displayName },
+                                        userEmail = currentUser.email,
+                                        userName = currentUser.displayName,
                                         profile = snapshot.profile,
                                         isSaving = isSaving,
                                         onDismiss = { showProfileSheet = false },
@@ -501,12 +502,6 @@ fun MotoMetaApp(
                                             viewModel.savePreferences(monthly, currency) {
                                                 showProfileSheet = false
                                             }
-                                        },
-                                        onUpdateDisplayName = { newName ->
-                                            viewModel.updateDisplayName(newName)
-                                        },
-                                        onChangePassword = { currentPwd, newPwd, confirmPwd, onResult ->
-                                            viewModel.changePassword(currentPwd, newPwd, confirmPwd, onResult)
                                         },
                                         onEditMotorcycle = {
                                             showProfileSheet = false

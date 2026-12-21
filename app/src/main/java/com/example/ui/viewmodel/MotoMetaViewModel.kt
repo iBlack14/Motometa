@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.CategoryBreakdown
 import com.example.data.CurrencyOption
 import com.example.data.GoalCategory
-import com.example.data.LocalAuthRepository
 import com.example.data.MonthlyPoint
 import com.example.data.MotoMetaRepository
 import com.example.data.Motorcycle
@@ -14,8 +13,10 @@ import com.example.data.SavingsGoal
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.estimateMonthsRemaining
+import com.example.data.friendlyFirestoreMessage
 import com.example.data.monthFullName
 import com.example.data.monthShortName
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,7 +56,6 @@ data class MotoMetaDashboardSnapshot(
 
 class MotoMetaViewModel(
     private val repository: MotoMetaRepository,
-    private val authRepository: LocalAuthRepository,
     private val currentUserId: String
 ) : ViewModel() {
 
@@ -75,40 +75,34 @@ class MotoMetaViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    init {
+        viewModelScope.launch {
+            repository.ensureUserProfileExists()
+        }
+    }
+
     private val profileFlow: StateFlow<UiState<UserProfile?>> =
-        repository.observeUserProfile(currentUserId)
+        repository.observeUserProfile()
             .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(UiState.Error(error.message ?: "No se pudo cargar tu perfil."))
-            }
+            .catch { error -> emit(handleFlowError(error, "No se pudo cargar tu perfil.")) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     private val motoFlow: StateFlow<UiState<Motorcycle?>> =
-        repository.observePrimaryMotorcycle(currentUserId)
+        repository.observePrimaryMotorcycle()
             .map<Motorcycle?, UiState<Motorcycle?>> { UiState.Success(it) }
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(UiState.Error(error.message ?: "No se pudo cargar tu moto."))
-            }
+            .catch { error -> emit(handleFlowError(error, "No se pudo cargar tu moto.")) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     private val goalsFlow: StateFlow<UiState<List<SavingsGoal>>> =
-        repository.observeGoals(currentUserId)
+        repository.observeGoals()
             .map<List<SavingsGoal>, UiState<List<SavingsGoal>>> { UiState.Success(it) }
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(UiState.Error(error.message ?: "No se pudieron cargar tus metas."))
-            }
+            .catch { error -> emit(handleFlowError(error, "No se pudieron cargar tus metas.")) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     private val depositsFlow: StateFlow<UiState<List<SavingsDeposit>>> =
-        repository.observeDeposits(currentUserId)
+        repository.observeDeposits()
             .map<List<SavingsDeposit>, UiState<List<SavingsDeposit>>> { UiState.Success(it) }
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(UiState.Error(error.message ?: "No se pudieron cargar tus aportes."))
-            }
+            .catch { error -> emit(handleFlowError(error, "No se pudieron cargar tus aportes.")) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     val uiState: StateFlow<UiState<MotoMetaDashboardSnapshot>> = combine(
@@ -226,6 +220,15 @@ class MotoMetaViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
+    private fun handleFlowError(error: Throwable, fallback: String): UiState.Error {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        return UiState.Error(friendlyFirestoreMessage(rootError, fallback))
+    }
+
     fun selectYear(year: Int) {
         _selectedYear.value = year.coerceIn(2020, currentYear + 1)
     }
@@ -242,42 +245,6 @@ class MotoMetaViewModel(
         }
     }
 
-    fun updateDisplayName(name: String, onSuccess: () -> Unit = {}) {
-        viewModelScope.launch {
-            _isSaving.value = true
-            val result = authRepository.updateDisplayName(currentUserId, name)
-            _isSaving.value = false
-            result.onSuccess {
-                _messages.tryEmit("Nombre actualizado")
-                onSuccess()
-            }.onFailure { err ->
-                _messages.tryEmit(err.message ?: "No se pudo actualizar tu nombre.")
-            }
-        }
-    }
-
-    fun changePassword(
-        currentPassword: String,
-        newPassword: String,
-        confirmPassword: String,
-        onResult: (Result<Unit>) -> Unit
-    ) {
-        viewModelScope.launch {
-            _isSaving.value = true
-            val result = authRepository.changePassword(
-                userId = currentUserId,
-                currentPassword = currentPassword,
-                newPassword = newPassword,
-                confirmPassword = confirmPassword
-            )
-            _isSaving.value = false
-            result.onSuccess {
-                _messages.tryEmit("Contraseña actualizada")
-            }
-            onResult(result)
-        }
-    }
-
     fun saveMotorcycle(
         name: String,
         brand: String,
@@ -290,7 +257,7 @@ class MotoMetaViewModel(
         photoThumbnailBase64: String?,
         onSuccess: () -> Unit = {}
     ) {
-        runMutation("Tu moto se guardó correctamente") {
+        runMutation("Tu moto se guardó en la nube") {
             repository.saveMotorcycle(
                 name = name,
                 brand = brand,

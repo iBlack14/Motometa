@@ -26,8 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material3.Button
@@ -820,27 +820,13 @@ fun ProfileSettingsSheet(
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSavePreferences: (monthlyTarget: Double, currencyCode: String) -> Unit,
-    onUpdateDisplayName: (String) -> Unit,
-    onChangePassword: (
-        currentPassword: String,
-        newPassword: String,
-        confirmPassword: String,
-        onResult: (Result<Unit>) -> Unit
-    ) -> Unit,
     onEditMotorcycle: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var nameText by remember(userName) { mutableStateOf(userName ?: "") }
     var monthlyText by remember(profile) { mutableStateOf(profile.monthlyTarget.toInt().toString()) }
     var currencyCode by remember(profile) { mutableStateOf(profile.currencyCode) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    var showPasswordSection by remember { mutableStateOf(false) }
-    var currentPassword by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var passwordError by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -861,39 +847,48 @@ fun ProfileSettingsSheet(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (!userEmail.isNullOrBlank()) {
-                        Text(
-                            text = userEmail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = "Cuenta sincronizada",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        OutlinedTextField(
-                            value = nameText,
-                            onValueChange = { nameText = it.take(60) },
-                            label = { Text("Nombre de piloto") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
+                        Text(
+                            text = userName?.takeIf { it.isNotBlank() } ?: "Cuenta de Google",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        Button(
-                            onClick = {
-                                if (nameText.trim().length >= 2) {
-                                    onUpdateDisplayName(nameText.trim())
-                                }
-                            },
-                            enabled = !isSaving && nameText.trim().length >= 2 && nameText.trim() != (userName ?: "")
-                        ) {
-                            Text("OK")
+                        if (!userEmail.isNullOrBlank()) {
+                            Text(
+                                text = userEmail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                        Text(
+                            text = "Sincronizado en la nube con Firebase",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -952,77 +947,6 @@ fun ProfileSettingsSheet(
                 Icon(Icons.Rounded.TwoWheeler, contentDescription = null)
                 Spacer(Modifier.size(8.dp))
                 Text("Editar foto y datos de mi moto")
-            }
-
-            OutlinedButton(
-                onClick = {
-                    showPasswordSection = !showPasswordSection
-                    passwordError = null
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("toggle_change_password")
-            ) {
-                Icon(Icons.Rounded.Lock, contentDescription = null)
-                Spacer(Modifier.size(8.dp))
-                Text(if (showPasswordSection) "Ocultar cambio de contraseña" else "Cambiar contraseña")
-            }
-
-            if (showPasswordSection) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = currentPassword,
-                            onValueChange = { currentPassword = it; passwordError = null },
-                            label = { Text("Contraseña actual") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = newPassword,
-                            onValueChange = { newPassword = it; passwordError = null },
-                            label = { Text("Nueva contraseña (mín. 8)") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = confirmPassword,
-                            onValueChange = { confirmPassword = it; passwordError = null },
-                            label = { Text("Confirmar nueva contraseña") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        passwordError?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        }
-                        Button(
-                            onClick = {
-                                onChangePassword(currentPassword, newPassword, confirmPassword) { res ->
-                                    res.onSuccess {
-                                        currentPassword = ""
-                                        newPassword = ""
-                                        confirmPassword = ""
-                                        passwordError = null
-                                        showPasswordSection = false
-                                    }.onFailure { err ->
-                                        passwordError = err.message ?: "No se pudo cambiar la contraseña."
-                                    }
-                                }
-                            },
-                            enabled = !isSaving,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) {
-                            Text("Actualizar contraseña")
-                        }
-                    }
-                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

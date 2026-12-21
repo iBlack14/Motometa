@@ -1,102 +1,151 @@
 package com.example.data
 
-import androidx.room.withTransaction
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import java.util.UUID
+import kotlinx.coroutines.tasks.await
 
 class MotoMetaRepository(
-    private val db: MotoMetaDatabase,
-    private val userId: String
+    private val db: FirebaseFirestore
 ) {
-    private val userDao = db.userDao()
-    private val motoDao = db.motorcycleDao()
-    private val goalsDao = db.goalsDao()
-    private val depositsDao = db.depositsDao()
+    private val auth = Firebase.auth
 
-    fun observeUserProfile(targetUserId: String): Flow<UserProfile?> =
-        userDao.observeById(targetUserId).map { entity ->
-            entity?.let {
-                UserProfile(
-                    userId = it.id,
-                    displayName = it.displayName,
-                    email = it.email,
-                    monthlyTarget = it.monthlyTarget,
-                    currencyCode = it.currencyCode,
-                    createdAtMillis = it.createdAtMillis,
-                    updatedAtMillis = it.updatedAtMillis
-                )
-            }
-        }
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("Debes iniciar sesión con Google para sincronizar tu garaje.")
 
-    fun observePrimaryMotorcycle(targetUserId: String): Flow<Motorcycle?> =
-        motoDao.observeByUser(targetUserId).map { entity ->
-            entity?.let {
-                Motorcycle(
-                    userId = it.userId,
-                    name = it.name,
-                    brand = it.brand,
-                    model = it.model,
-                    year = it.year,
-                    engineCc = it.engineCc,
-                    targetPrice = it.targetPrice,
-                    color = it.color,
-                    notes = it.notes,
-                    photoThumbnailBase64 = it.photoThumbnailBase64,
-                    createdAtMillis = it.createdAtMillis,
-                    updatedAtMillis = it.updatedAtMillis
-                )
-            }
-        }
+    private fun userDoc(uid: String) = db.collection("users").document(uid)
+    private fun motoDoc(uid: String) = userDoc(uid).collection("motorcycles").document(PRIMARY_MOTO_ID)
+    private fun goalsCol(uid: String) = userDoc(uid).collection("goals")
+    private fun depositsCol(uid: String) = userDoc(uid).collection("deposits")
 
-    fun observeGoals(targetUserId: String): Flow<List<SavingsGoal>> =
-        goalsDao.observeByUser(targetUserId).map { list ->
-            list.map {
-                SavingsGoal(
-                    id = it.id,
-                    userId = it.userId,
-                    title = it.title,
-                    category = it.category,
-                    targetAmount = it.targetAmount,
-                    savedAmount = it.savedAmount,
-                    targetDate = it.targetDate,
-                    notes = it.notes,
-                    createdAtMillis = it.createdAtMillis,
-                    updatedAtMillis = it.updatedAtMillis
-                )
-            }
-        }
+    fun observeUserProfile(): Flow<UserProfile?> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid"
+        emitAll(
+            userDoc(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamErrorIfStillSignedIn(uid, error, OperationType.GET, path)
+                    throw error
+                }
+        )
+    }
 
-    fun observeDeposits(targetUserId: String): Flow<List<SavingsDeposit>> =
-        depositsDao.observeByUser(targetUserId).map { list ->
-            list.map {
-                SavingsDeposit(
-                    id = it.id,
-                    userId = it.userId,
-                    goalId = it.goalId,
-                    goalTitle = it.goalTitle,
-                    category = it.category,
-                    amount = it.amount,
-                    year = it.year,
-                    month = it.month,
-                    day = it.day,
-                    note = it.note,
-                    createdAtMillis = it.createdAtMillis,
-                    updatedAtMillis = it.updatedAtMillis
+    fun observePrimaryMotorcycle(): Flow<Motorcycle?> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/motorcycles/$PRIMARY_MOTO_ID"
+        emitAll(
+            motoDoc(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObject(Motorcycle::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamErrorIfStillSignedIn(uid, error, OperationType.GET, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeGoals(): Flow<List<SavingsGoal>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/goals"
+        emitAll(
+            goalsCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(SavingsGoal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamErrorIfStillSignedIn(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeDeposits(): Flow<List<SavingsDeposit>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/deposits"
+        emitAll(
+            depositsCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(SavingsDeposit::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamErrorIfStillSignedIn(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun ensureUserProfileExists(): Result<Unit> = runMutation(
+        operationType = OperationType.CREATE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}" }
+    ) {
+        val uid = requireUserId()
+        val ref = userDoc(uid)
+        val snap = ref.get().await()
+        if (!snap.exists()) {
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "monthlyTarget" to DEFAULT_MONTHLY_TARGET,
+                    "currencyCode" to CurrencyOption.USD.code,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-            }
+            ).await()
         }
+    }
 
     suspend fun saveUserPreferences(
         monthlyTarget: Double,
         currencyCode: String
-    ): Result<Unit> = runMutation {
+    ): Result<Unit> = runMutation(
+        operationType = OperationType.UPDATE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}" }
+    ) {
+        val uid = requireUserId()
         require(monthlyTarget > 0.0 && monthlyTarget <= MAX_AMOUNT) {
             "La meta mensual debe ser mayor a 0."
         }
         val validCurrency = CurrencyOption.fromCode(currencyCode).code
-        userDao.updatePreferences(userId, monthlyTarget, validCurrency, System.currentTimeMillis())
+        val ref = userDoc(uid)
+        val snap = ref.get().await()
+        if (snap.exists()) {
+            ref.update(
+                mapOf(
+                    "monthlyTarget" to monthlyTarget,
+                    "currencyCode" to validCurrency,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "monthlyTarget" to monthlyTarget,
+                    "currencyCode" to validCurrency,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
     }
 
     suspend fun saveMotorcycle(
@@ -109,7 +158,11 @@ class MotoMetaRepository(
         color: String,
         notes: String,
         photoThumbnailBase64: String?
-    ): Result<Unit> = runMutation {
+    ): Result<Unit> = runMutation(
+        operationType = OperationType.WRITE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/motorcycles/$PRIMARY_MOTO_ID" }
+    ) {
+        val uid = requireUserId()
         val cleanName = name.trim()
         val cleanBrand = brand.trim()
         val cleanModel = model.trim()
@@ -122,28 +175,49 @@ class MotoMetaRepository(
         require(engineCc in 0L..3500L) { "La cilindrada debe estar entre 0 y 3500 cc." }
         require(targetPrice > 0.0 && targetPrice <= MAX_AMOUNT) { "El precio meta debe ser mayor a 0." }
 
-        val existing = motoDao.getByUser(userId)
-        val now = System.currentTimeMillis()
-        val safeThumb = photoThumbnailBase64?.takeIf { it.length <= MAX_THUMB_BASE64 }
-            ?: existing?.photoThumbnailBase64
-            ?: ""
+        val ref = motoDoc(uid)
+        val existingSnap = ref.get().await()
+        val existingThumb = if (existingSnap.exists()) existingSnap.getString("photoThumbnailBase64") else null
+        val safeThumb = when {
+            photoThumbnailBase64 != null && photoThumbnailBase64.length <= MAX_THUMB_BASE64 -> photoThumbnailBase64
+            else -> existingThumb
+        }
 
-        motoDao.upsert(
-            MotorcycleEntity(
-                userId = userId,
-                name = cleanName,
-                brand = cleanBrand,
-                model = cleanModel,
-                year = year,
-                engineCc = engineCc,
-                targetPrice = targetPrice,
-                color = cleanColor,
-                notes = cleanNotes,
-                photoThumbnailBase64 = safeThumb,
-                createdAtMillis = existing?.createdAtMillis ?: now,
-                updatedAtMillis = now
+        if (existingSnap.exists()) {
+            val updates = mutableMapOf<String, Any>(
+                "name" to cleanName,
+                "brand" to cleanBrand,
+                "model" to cleanModel,
+                "year" to year,
+                "engineCc" to engineCc,
+                "targetPrice" to targetPrice,
+                "color" to cleanColor,
+                "notes" to cleanNotes,
+                "updatedAt" to FieldValue.serverTimestamp()
             )
-        )
+            if (safeThumb != null) {
+                updates["photoThumbnailBase64"] = safeThumb
+            }
+            ref.update(updates).await()
+        } else {
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "name" to cleanName,
+                "brand" to cleanBrand,
+                "model" to cleanModel,
+                "year" to year,
+                "engineCc" to engineCc,
+                "targetPrice" to targetPrice,
+                "color" to cleanColor,
+                "notes" to cleanNotes,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!safeThumb.isNullOrEmpty()) {
+                payload["photoThumbnailBase64"] = safeThumb
+            }
+            ref.set(payload).await()
+        }
     }
 
     suspend fun createGoal(
@@ -152,36 +226,40 @@ class MotoMetaRepository(
         targetAmount: Double,
         targetDate: String,
         notes: String
-    ): Result<String> = try {
-        val cleanTitle = title.trim()
-        val cleanDate = targetDate.trim()
-        val cleanNotes = notes.trim().take(240)
-        require(cleanTitle.length in 1..60) { "El título debe tener entre 1 y 60 caracteres." }
-        require(targetAmount > 0.0 && targetAmount <= MAX_AMOUNT) { "La meta debe ser mayor a 0." }
-        require(cleanDate.isEmpty() || ISO_DATE_REGEX.matches(cleanDate)) {
-            "La fecha debe tener formato AAAA-MM-DD."
-        }
-        val id = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        goalsDao.insert(
-            SavingsGoalEntity(
-                id = id,
-                userId = userId,
-                title = cleanTitle,
-                category = category.name,
-                targetAmount = targetAmount,
-                savedAmount = 0.0,
-                targetDate = cleanDate,
-                notes = cleanNotes,
-                createdAtMillis = now,
-                updatedAtMillis = now
+    ): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/goals"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim()
+            val cleanDate = targetDate.trim()
+            val cleanNotes = notes.trim().take(240)
+            require(cleanTitle.length in 1..60) { "El título debe tener entre 1 y 60 caracteres." }
+            require(targetAmount > 0.0 && targetAmount <= MAX_AMOUNT) { "La meta debe ser mayor a 0." }
+            require(cleanDate.isEmpty() || ISO_DATE_REGEX.matches(cleanDate)) {
+                "La fecha debe tener formato AAAA-MM-DD."
+            }
+
+            val ref = goalsCol(uid).document()
+            docPath = ref.path
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "title" to cleanTitle,
+                "category" to category.name,
+                "targetAmount" to targetAmount,
+                "savedAmount" to 0.0,
+                "targetDate" to cleanDate,
+                "notes" to cleanNotes,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
-        )
-        Result.success(id)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+            ref.set(payload).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(Exception(friendlyFirestoreMessage(e, "Error al crear la meta."), e))
+        }
     }
 
     suspend fun updateGoal(
@@ -191,7 +269,11 @@ class MotoMetaRepository(
         targetAmount: Double,
         targetDate: String,
         notes: String
-    ): Result<Unit> = runMutation {
+    ): Result<Unit> = runMutation(
+        operationType = OperationType.UPDATE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/goals/$goalId" }
+    ) {
+        val uid = requireUserId()
         require(goalId.isNotBlank()) { "ID de meta inválido." }
         val cleanTitle = title.trim()
         val cleanDate = targetDate.trim()
@@ -201,21 +283,33 @@ class MotoMetaRepository(
         require(cleanDate.isEmpty() || ISO_DATE_REGEX.matches(cleanDate)) {
             "La fecha debe tener formato AAAA-MM-DD."
         }
-        goalsDao.updateMetadata(
-            goalId = goalId,
-            userId = userId,
-            title = cleanTitle,
-            category = category.name,
-            targetAmount = targetAmount,
-            targetDate = cleanDate,
-            notes = cleanNotes,
-            updatedAt = System.currentTimeMillis()
-        )
+        goalsCol(uid).document(goalId).update(
+            mapOf(
+                "title" to cleanTitle,
+                "category" to category.name,
+                "targetAmount" to targetAmount,
+                "targetDate" to cleanDate,
+                "notes" to cleanNotes,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
     }
 
-    suspend fun deleteGoalAndDeposits(goalId: String): Result<Unit> = runMutation {
+    suspend fun deleteGoalAndDeposits(goalId: String): Result<Unit> = runMutation(
+        operationType = OperationType.DELETE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/goals/$goalId" }
+    ) {
+        val uid = requireUserId()
         require(goalId.isNotBlank()) { "ID de meta inválido." }
-        goalsDao.deleteForUser(goalId, userId)
+        val relatedDeposits = depositsCol(uid)
+            .whereEqualTo("goalId", goalId)
+            .get()
+            .await()
+
+        val batch = db.batch()
+        relatedDeposits.documents.forEach { batch.delete(it.reference) }
+        batch.delete(goalsCol(uid).document(goalId))
+        batch.commit().await()
     }
 
     suspend fun addDeposit(
@@ -225,7 +319,11 @@ class MotoMetaRepository(
         month: Int,
         day: Int,
         note: String
-    ): Result<Unit> = runMutation {
+    ): Result<Unit> = runMutation(
+        operationType = OperationType.CREATE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/deposits" }
+    ) {
+        val uid = requireUserId()
         require(goalId.isNotBlank()) { "Selecciona una meta válida." }
         require(amount > 0.0 && amount <= MAX_AMOUNT) { "El monto debe ser mayor a 0." }
         require(year in 2000..2100) { "Año inválido." }
@@ -233,55 +331,107 @@ class MotoMetaRepository(
         require(day in 1..31) { "Día inválido." }
         val cleanNote = note.trim().take(180)
 
-        db.withTransaction {
-            val goal = goalsDao.getByIdForUser(goalId, userId)
-                ?: throw IllegalStateException("La meta seleccionada ya no existe.")
-            val now = System.currentTimeMillis()
-            val updatedSaved = (goal.savedAmount + amount).coerceAtMost(MAX_AMOUNT)
-            goalsDao.updateSavedAmount(goalId, userId, updatedSaved, now)
-            depositsDao.insert(
-                SavingsDepositEntity(
-                    id = UUID.randomUUID().toString(),
-                    userId = userId,
-                    goalId = goalId,
-                    goalTitle = goal.title.take(60),
-                    category = GoalCategory.fromRaw(goal.category).name,
-                    amount = amount,
-                    year = year.toLong(),
-                    month = month.toLong(),
-                    day = day.toLong(),
-                    note = cleanNote,
-                    createdAtMillis = now,
-                    updatedAtMillis = now
+        val goalRef = goalsCol(uid).document(goalId)
+        val depositRef = depositsCol(uid).document()
+
+        db.runTransaction { transaction ->
+            val goalSnap = transaction.get(goalRef)
+            if (!goalSnap.exists()) {
+                throw IllegalStateException("La meta seleccionada ya no existe.")
+            }
+            val currentSaved = (goalSnap.get("savedAmount") as? Number)?.toDouble() ?: 0.0
+            val goalTitle = goalSnap.getString("title")?.take(60)?.ifBlank { "Meta" } ?: "Meta"
+            val goalCategory = GoalCategory.fromRaw(goalSnap.getString("category").orEmpty()).name
+            val updatedSaved = (currentSaved + amount).coerceAtMost(MAX_AMOUNT)
+
+            transaction.update(
+                goalRef,
+                mapOf(
+                    "savedAmount" to updatedSaved,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-        }
+            transaction.set(
+                depositRef,
+                mapOf(
+                    "userId" to uid,
+                    "goalId" to goalId,
+                    "goalTitle" to goalTitle,
+                    "category" to goalCategory,
+                    "amount" to amount,
+                    "year" to year.toLong(),
+                    "month" to month.toLong(),
+                    "day" to day.toLong(),
+                    "note" to cleanNote,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
     }
 
-    suspend fun deleteDeposit(deposit: SavingsDeposit): Result<Unit> = runMutation {
+    suspend fun deleteDeposit(deposit: SavingsDeposit): Result<Unit> = runMutation(
+        operationType = OperationType.DELETE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/deposits/${deposit.id}" }
+    ) {
+        val uid = requireUserId()
         require(deposit.id.isNotBlank()) { "ID de aporte inválido." }
-        db.withTransaction {
-            val existing = depositsDao.getByIdForUser(deposit.id, userId) ?: return@withTransaction
-            val goal = goalsDao.getByIdForUser(existing.goalId, userId)
-            val now = System.currentTimeMillis()
-            if (goal != null) {
-                val updatedSaved = (goal.savedAmount - existing.amount).coerceAtLeast(0.0)
-                goalsDao.updateSavedAmount(goal.id, userId, updatedSaved, now)
+        val depositRef = depositsCol(uid).document(deposit.id)
+        val goalRef = goalsCol(uid).document(deposit.goalId)
+
+        db.runTransaction { transaction ->
+            val depSnap = transaction.get(depositRef)
+            if (!depSnap.exists()) return@runTransaction
+            val depAmount = (depSnap.get("amount") as? Number)?.toDouble() ?: deposit.amount
+            val goalSnap = transaction.get(goalRef)
+            if (goalSnap.exists()) {
+                val currentSaved = (goalSnap.get("savedAmount") as? Number)?.toDouble() ?: 0.0
+                val updatedSaved = (currentSaved - depAmount).coerceAtLeast(0.0)
+                transaction.update(
+                    goalRef,
+                    mapOf(
+                        "savedAmount" to updatedSaved,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
             }
-            depositsDao.deleteForUser(existing.id, userId)
+            transaction.delete(depositRef)
+        }.await()
+    }
+
+    private fun logStreamErrorIfStillSignedIn(
+        uid: String,
+        error: Throwable,
+        operationType: OperationType,
+        path: String
+    ) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) return
+        val exceptionToLog = firestoreError ?: error
+        if (auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, operationType, path)
         }
     }
 
-    private suspend fun runMutation(block: suspend () -> Unit): Result<Unit> = try {
+    private suspend fun runMutation(
+        operationType: OperationType,
+        pathProvider: () -> String,
+        block: suspend () -> Unit
+    ): Result<Unit> = try {
         block()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Result.failure(e)
+        handleFirestoreError(e, operationType, pathProvider())
+        Result.failure(Exception(friendlyFirestoreMessage(e, "No se pudieron guardar los cambios."), e))
     }
 
     companion object {
+        const val PRIMARY_MOTO_ID = "primary"
+        const val DEFAULT_MONTHLY_TARGET = 500.0
         const val MAX_AMOUNT = 100_000_000.0
         const val MAX_THUMB_BASE64 = 160_000
         private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")

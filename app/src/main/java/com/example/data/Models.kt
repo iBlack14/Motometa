@@ -1,5 +1,10 @@
 package com.example.data
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.ceil
@@ -40,17 +45,26 @@ enum class CurrencyOption(val code: String, val symbol: String, val labelEs: Str
     }
 }
 
+@Keep
+@IgnoreExtraProperties
 data class UserProfile(
     val userId: String = "",
-    val displayName: String = "",
-    val email: String = "",
     val monthlyTarget: Double = 500.0,
     val currencyCode: String = CurrencyOption.USD.code,
-    val createdAtMillis: Long = 0L,
-    val updatedAtMillis: Long = 0L
-)
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
 
+    val updatedAtMillis: Long
+        get() = updatedAt?.toDate()?.time ?: 0L
+}
+
+@Keep
+@IgnoreExtraProperties
 data class Motorcycle(
+    @DocumentId val id: String = "",
     val userId: String = "",
     val name: String = "",
     val brand: String = "",
@@ -61,12 +75,20 @@ data class Motorcycle(
     val color: String = "",
     val notes: String = "",
     val photoThumbnailBase64: String = "",
-    val createdAtMillis: Long = 0L,
-    val updatedAtMillis: Long = 0L
-)
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
 
+    val updatedAtMillis: Long
+        get() = updatedAt?.toDate()?.time ?: 0L
+}
+
+@Keep
+@IgnoreExtraProperties
 data class SavingsGoal(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val userId: String = "",
     val title: String = "",
     val category: String = GoalCategory.MOTO.name,
@@ -74,8 +96,8 @@ data class SavingsGoal(
     val savedAmount: Double = 0.0,
     val targetDate: String = "",
     val notes: String = "",
-    val createdAtMillis: Long = 0L,
-    val updatedAtMillis: Long = 0L
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val categoryEnum: GoalCategory
         get() = GoalCategory.fromRaw(category)
@@ -88,10 +110,18 @@ data class SavingsGoal(
 
     val completed: Boolean
         get() = targetAmount > 0.0 && savedAmount >= targetAmount
+
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
+
+    val updatedAtMillis: Long
+        get() = updatedAt?.toDate()?.time ?: 0L
 }
 
+@Keep
+@IgnoreExtraProperties
 data class SavingsDeposit(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val userId: String = "",
     val goalId: String = "",
     val goalTitle: String = "",
@@ -101,11 +131,17 @@ data class SavingsDeposit(
     val month: Long = 1L,
     val day: Long = 1L,
     val note: String = "",
-    val createdAtMillis: Long = 0L,
-    val updatedAtMillis: Long = 0L
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val categoryEnum: GoalCategory
         get() = GoalCategory.fromRaw(category)
+
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
+
+    val updatedAtMillis: Long
+        get() = updatedAt?.toDate()?.time ?: 0L
 }
 
 data class MonthlyPoint(

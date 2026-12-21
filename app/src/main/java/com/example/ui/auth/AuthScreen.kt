@@ -1,12 +1,6 @@
 package com.example.ui.auth
 
 import android.app.Activity
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -24,8 +18,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,29 +28,20 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material.icons.rounded.ArrowOutward
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,64 +51,49 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.credentials.CredentialManager
 import com.example.R
-import com.example.data.ActiveSessionUser
-import com.example.data.LocalAuthRepository
 import com.example.ui.components.MotoMetaWordmarkLogo
 import com.example.ui.components.pressScale
-import kotlinx.coroutines.launch
-
-private enum class AuthMode {
-    LOGIN,
-    REGISTER
-}
 
 // Auth-exclusive dark electric-blue & obsidian carbon motorsport palette
 private val AuthDeepNavy = Color(0xFF031547)
 private val AuthObsidian = Color(0xFF0A0F17)
 private val AuthObsidianBottom = Color(0xFF070B11)
-private val AuthFieldBg = Color(0xFF0C1422)
-private val AuthFieldBorderIdle = Color(0xFF2B394F)
+private val AuthCardBg = Color(0xFF0E1726)
+private val AuthCardBorder = Color(0xFF23324A)
 private val AuthElectricBlue = Color(0xFF2693FF)
 private val AuthCyanRim = Color(0xFF56C3FF)
-private val AuthDivider = Color(0xFF33435B)
-private val AuthMutedText = Color(0xFF8FA1B8)
+private val AuthMutedText = Color(0xFF9FB0C7)
 private val AuthErrorRose = Color(0xFFFF6B81)
-private val AuthSuccessAqua = Color(0xFF3CE0D5)
 
 @Composable
 fun AuthScreen(
-    authRepository: LocalAuthRepository,
-    onAuthSuccess: (ActiveSessionUser) -> Unit
+    onAuthSuccess: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     // Keep system status/nav bar icons bright white while this dark hero login screen is displayed
     DisposableEffect(view) {
@@ -141,42 +109,43 @@ fun AuthScreen(
         }
     }
 
-    var mode by remember { mutableStateOf(AuthMode.LOGIN) }
-    var displayName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var keepSignedIn by remember { mutableStateOf(true) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var attemptedAuto by remember { mutableStateOf(false) }
 
-    fun submit() {
+    LaunchedEffect(credentialManager) {
+        if (!attemptedAuto) {
+            attemptedAuto = true
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
+    }
+
+    fun launchGoogleSignIn() {
         if (isLoading) return
         isLoading = true
         errorMessage = null
-        scope.launch {
-            val result = when (mode) {
-                AuthMode.LOGIN -> authRepository.login(
-                    email = email,
-                    password = password,
-                    keepSignedIn = keepSignedIn
-                )
-                AuthMode.REGISTER -> authRepository.register(
-                    displayName = displayName,
-                    email = email,
-                    password = password,
-                    confirmPassword = confirmPassword,
-                    keepSignedIn = keepSignedIn
-                )
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
+            },
+            scope = scope,
+            onAuthCancelled = {
+                isLoading = false
             }
-            isLoading = false
-            result.onSuccess { user ->
-                onAuthSuccess(user)
-            }.onFailure { err ->
-                errorMessage = err.message ?: "No se pudo completar la operación."
-            }
-        }
+        )
     }
 
     val scrollState = rememberScrollState()
@@ -186,14 +155,13 @@ fun AuthScreen(
             .fillMaxSize()
             .background(AuthObsidianBottom)
     ) {
-        val heroHeight = (maxHeight * 0.44f).coerceIn(280.dp, 400.dp)
+        val heroHeight = (maxHeight * 0.46f).coerceIn(290.dp, 420.dp)
         val waveOverlap = 44.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .imePadding()
         ) {
             // --- 1. Dramatic Electric-Blue Superbike Hero Banner ---
             Box(
@@ -237,27 +205,17 @@ fun AuthScreen(
                         height = 38.dp
                     )
 
-                    AnimatedContent(
-                        targetState = mode,
-                        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-                        label = "hero_headline"
-                    ) { activeMode ->
-                        Text(
-                            text = if (activeMode == AuthMode.LOGIN) {
-                                "Vuelve\na tu\ngaraje"
-                            } else {
-                                "Crea\ntu\ngaraje"
-                            },
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontSize = 44.sp,
-                                lineHeight = 46.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.8).sp
-                            ),
-                            color = Color.White,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                    }
+                    Text(
+                        text = "Vuelve\na tu\ngaraje",
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 44.sp,
+                            lineHeight = 46.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.8).sp
+                        ),
+                        color = Color.White,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
                 }
 
                 // Sculpted S-curve Wave Top Rim connecting Hero into Carbon Sheet
@@ -269,7 +227,7 @@ fun AuthScreen(
                 )
             }
 
-            // --- 2. Dark Obsidian Carbon Form Sheet ---
+            // --- 2. Dark Obsidian Carbon Access Sheet ---
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -289,179 +247,45 @@ fun AuthScreen(
                         .widthIn(max = 460.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Header Row: "Iniciar sesión" + "Crear cuenta ↗"
+                    // Header Row: "Iniciar sesión" + glowing cloud badge
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AnimatedContent(
-                            targetState = mode,
-                            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
-                            label = "auth_title"
-                        ) { activeMode ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = if (activeMode == AuthMode.LOGIN) "Iniciar sesión" else "Crear cuenta",
+                                text = "Iniciar sesión",
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 27.sp
                                 ),
                                 color = Color.White
                             )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) {
-                                    mode = if (mode == AuthMode.LOGIN) AuthMode.REGISTER else AuthMode.LOGIN
-                                    errorMessage = null
-                                }
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 8.dp)
-                                .testTag(if (mode == AuthMode.LOGIN) "tab_register" else "tab_login"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
                             Text(
-                                text = if (mode == AuthMode.LOGIN) "Crear cuenta" else "Iniciar sesión",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp
-                                ),
-                                color = AuthCyanRim
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowOutward,
-                                contentDescription = null,
-                                tint = AuthCyanRim,
-                                modifier = Modifier.size(17.dp)
+                                text = "Conecta tu cuenta de Google para respaldar tu progreso.",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
+                                color = AuthMutedText
                             )
                         }
                     }
 
-                    // Dynamic Fields with Electric-Blue Glowing Border Focus
-                    AnimatedContent(
-                        targetState = mode,
-                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-                        label = "auth_fields"
-                    ) { activeMode ->
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            if (activeMode == AuthMode.REGISTER) {
-                                NeonDarkField(
-                                    label = "Nombre o apodo",
-                                    value = displayName,
-                                    onValueChange = {
-                                        displayName = it.take(60)
-                                        errorMessage = null
-                                    },
-                                    placeholder = "Tu nombre de piloto",
-                                    leadingIcon = Icons.Outlined.Person,
-                                    imeAction = ImeAction.Next,
-                                    testTag = "auth_name_input"
-                                )
-                            }
-
-                            NeonDarkField(
-                                label = "Correo electrónico",
-                                value = email,
-                                onValueChange = {
-                                    email = it.take(100)
-                                    errorMessage = null
-                                },
-                                placeholder = "nombre@correo.com",
-                                leadingIcon = Icons.Outlined.Email,
-                                keyboardType = KeyboardType.Email,
-                                imeAction = ImeAction.Next,
-                                testTag = "auth_email_input"
-                            )
-
-                            NeonDarkField(
-                                label = "Contraseña",
-                                value = password,
-                                onValueChange = {
-                                    password = it.take(LocalAuthRepository.MAX_PASSWORD_LENGTH)
-                                    errorMessage = null
-                                },
-                                placeholder = "••••••••••",
-                                leadingIcon = Icons.Outlined.Lock,
-                                isPassword = true,
-                                passwordVisible = showPassword,
-                                onTogglePassword = { showPassword = !showPassword },
-                                imeAction = if (activeMode == AuthMode.LOGIN) ImeAction.Done else ImeAction.Next,
-                                onDone = { if (activeMode == AuthMode.LOGIN) submit() },
-                                testTag = "auth_password_input"
-                            )
-
-                            if (activeMode == AuthMode.REGISTER) {
-                                PasswordStrengthBar(password = password)
-
-                                NeonDarkField(
-                                    label = "Confirmar contraseña",
-                                    value = confirmPassword,
-                                    onValueChange = {
-                                        confirmPassword = it.take(LocalAuthRepository.MAX_PASSWORD_LENGTH)
-                                        errorMessage = null
-                                    },
-                                    placeholder = "Repite tu contraseña",
-                                    leadingIcon = Icons.Outlined.Lock,
-                                    isPassword = true,
-                                    passwordVisible = showPassword,
-                                    isError = confirmPassword.isNotEmpty() && confirmPassword != password,
-                                    imeAction = ImeAction.Done,
-                                    onDone = { submit() },
-                                    testTag = "auth_confirm_password_input"
-                                )
-                                if (confirmPassword.isNotEmpty() && confirmPassword != password) {
-                                    Text(
-                                        text = "Las contraseñas no coinciden",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AuthErrorRose
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Remember Me Checkbox Row
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(role = Role.Checkbox) { keepSignedIn = !keepSignedIn }
-                            .heightIn(min = 48.dp)
-                            .padding(end = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val checkBg by animateColorAsState(
-                            targetValue = if (keepSignedIn) AuthElectricBlue else AuthFieldBg,
-                            label = "check_bg"
+                    // Cloud Sync Feature Highlights
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CloudBenefitRow(
+                            icon = Icons.Outlined.CloudDone,
+                            title = "Respaldo automático en la nube",
+                            subtitle = "Tu moto, metas y aportes guardados en Firebase."
                         )
-                        val checkBorder by animateColorAsState(
-                            targetValue = if (keepSignedIn) AuthCyanRim else AuthFieldBorderIdle,
-                            label = "check_border"
+                        CloudBenefitRow(
+                            icon = Icons.Outlined.Devices,
+                            title = "Disponible en cualquier equipo",
+                            subtitle = "Recupera todo al instante con tu cuenta de Google."
                         )
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(checkBg)
-                                .border(1.5.dp, checkBorder, RoundedCornerShape(6.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (keepSignedIn) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Recordarme activado",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Recordarme",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White.copy(alpha = 0.92f)
+                        CloudBenefitRow(
+                            icon = Icons.Outlined.VerifiedUser,
+                            title = "Acceso privado y seguro",
+                            subtitle = "Solo tú puedes ver y editar tus registros."
                         )
                     }
 
@@ -483,18 +307,18 @@ fun AuthScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     // Signature Brushed-Metallic Ignition Button + Glowing Power Sphere
                     MetallicIgnitionButton(
-                        text = if (mode == AuthMode.LOGIN) "Entrar a mi garaje" else "Crear mi cuenta",
+                        text = if (isLoading) "Conectando..." else "Continuar con Google",
                         isLoading = isLoading,
-                        onClick = ::submit
+                        onClick = ::launchGoogleSignIn
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // Bottom Local-Device Security Badge
+                    // Bottom Cloud Security Badge
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
@@ -503,20 +327,75 @@ fun AuthScreen(
                         Icon(
                             imageVector = Icons.Outlined.VerifiedUser,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.85f),
+                            tint = AuthCyanRim.copy(alpha = 0.90f),
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Datos guardados en este dispositivo",
+                            text = "Datos sincronizados en tu nube segura",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             ),
-                            color = Color.White.copy(alpha = 0.78f)
+                            color = Color.White.copy(alpha = 0.80f)
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudBenefitRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = AuthCardBg,
+        border = BorderStroke(1.dp, AuthCardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(AuthElectricBlue.copy(alpha = 0.16f))
+                    .border(1.dp, AuthCyanRim.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = AuthCyanRim,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp
+                    ),
+                    color = Color.White
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    color = AuthMutedText
+                )
             }
         }
     }
@@ -596,143 +475,6 @@ private fun WaveTransitionCap(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun NeonDarkField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    leadingIcon: ImageVector,
-    testTag: String,
-    isPassword: Boolean = false,
-    passwordVisible: Boolean = false,
-    onTogglePassword: (() -> Unit)? = null,
-    isError: Boolean = false,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    imeAction: ImeAction = ImeAction.Next,
-    onDone: (() -> Unit)? = null
-) {
-    var focused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isError -> AuthErrorRose
-            focused -> AuthElectricBlue
-            else -> AuthFieldBorderIdle
-        },
-        animationSpec = tween(200),
-        label = "field_border"
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (focused) Color.White else Color.White.copy(alpha = 0.80f),
-        animationSpec = tween(200),
-        label = "field_icon"
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            ),
-            color = Color.White.copy(alpha = 0.94f)
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .then(
-                    if (focused && !isError) {
-                        Modifier.shadow(
-                            elevation = 14.dp,
-                            shape = RoundedCornerShape(14.dp),
-                            ambientColor = AuthElectricBlue.copy(alpha = 0.65f),
-                            spotColor = AuthCyanRim.copy(alpha = 0.55f)
-                        )
-                    } else Modifier
-                )
-                .clip(RoundedCornerShape(14.dp))
-                .background(AuthFieldBg)
-                .border(
-                    width = if (focused || isError) 1.8.dp else 1.dp,
-                    color = borderColor,
-                    shape = RoundedCornerShape(14.dp)
-                )
-                .padding(start = 14.dp, end = if (onTogglePassword != null) 4.dp else 14.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(21.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(22.dp)
-                        .background(AuthDivider)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Box(modifier = Modifier.weight(1f)) {
-                    if (value.isEmpty()) {
-                        Text(
-                            text = placeholder,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                            color = AuthMutedText
-                        )
-                    }
-                    BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        cursorBrush = SolidColor(AuthCyanRim),
-                        visualTransformation = if (isPassword && !passwordVisible) {
-                            PasswordVisualTransformation()
-                        } else {
-                            VisualTransformation.None
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = if (isPassword) KeyboardType.Password else keyboardType,
-                            imeAction = imeAction
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = { onDone?.invoke() }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { focused = it.isFocused }
-                            .testTag(testTag)
-                    )
-                }
-
-                if (onTogglePassword != null) {
-                    IconButton(onClick = onTogglePassword) {
-                        Icon(
-                            imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (passwordVisible) "Ocultar contraseña" else "Mostrar contraseña",
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun MetallicIgnitionButton(
     text: String,
     isLoading: Boolean,
@@ -780,7 +522,7 @@ private fun MetallicIgnitionButton(
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()
             }
-            .testTag("auth_submit_button"),
+            .testTag("google_sign_in_button"),
         contentAlignment = Alignment.Center
     ) {
         // Subtle horizontal brushed-steel micro-lines sheen
@@ -797,12 +539,12 @@ private fun MetallicIgnitionButton(
             }
         }
 
-        // Centered bold dark metallic label (slightly offset left to balance power sphere)
+        // Centered bold dark metallic label (offset left to balance power sphere)
         Text(
             text = text,
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 18.sp,
+                fontSize = 17.5.sp,
                 letterSpacing = (-0.2).sp
             ),
             color = Color(0xFF0A0F17),
@@ -847,46 +589,11 @@ private fun MetallicIgnitionButton(
             } else {
                 Icon(
                     imageVector = Icons.Rounded.PowerSettingsNew,
-                    contentDescription = "Entrar",
+                    contentDescription = "Continuar con Google",
                     tint = Color.White,
                     modifier = Modifier.size(25.dp)
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PasswordStrengthBar(password: String) {
-    if (password.isEmpty()) return
-    var score = 0
-    if (password.length >= 8) score++
-    if (password.any { it.isUpperCase() } && password.any { it.isLowerCase() }) score++
-    if (password.any { it.isDigit() }) score++
-    if (password.any { !it.isLetterOrDigit() }) score++
-
-    val (label, color, progress) = when (score) {
-        0, 1 -> Triple("Seguridad débil (mín. 8 caracteres)", AuthErrorRose, 0.28f)
-        2 -> Triple("Seguridad media", AuthCyanRim, 0.6f)
-        else -> Triple("Seguridad fuerte", AuthSuccessAqua, 1f)
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(CircleShape),
-            color = color,
-            trackColor = AuthFieldBorderIdle,
-            gapSize = 0.dp,
-            drawStopIndicator = {}
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = color
-        )
     }
 }

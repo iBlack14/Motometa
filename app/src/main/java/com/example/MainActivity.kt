@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -21,14 +22,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import com.example.data.ActiveSessionUser
-import com.example.data.LocalAuthRepository
-import com.example.data.MotoMetaDatabase
+import androidx.credentials.CredentialManager
+import com.example.data.OnboardingPreferences
 import com.example.ui.MotoMetaApp
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOutFromFirebase
 import com.example.ui.intro.OnboardingScreen
 import com.example.ui.intro.SplashScreen
 import com.example.ui.theme.MotoMetaTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 private enum class AppLaunchStage {
@@ -63,26 +67,34 @@ class MainActivity : ComponentActivity() {
 private fun MotoMetaRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val database = remember(context) { MotoMetaDatabase.getInstance(context) }
-    val authRepository = remember(context, database) { LocalAuthRepository(context, database) }
+    val onboardingPrefs = remember(context) { OnboardingPreferences(context) }
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var stage by remember { mutableStateOf(AppLaunchStage.SPLASH) }
     var splashDone by remember { mutableStateOf(false) }
-    var sessionChecked by remember { mutableStateOf(false) }
+    var prefsChecked by remember { mutableStateOf(false) }
     var onboardingDone by remember { mutableStateOf(false) }
-    var activeUser by remember { mutableStateOf<ActiveSessionUser?>(null) }
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
-    LaunchedEffect(authRepository) {
-        activeUser = authRepository.getPersistedSessionUser()
-        onboardingDone = authRepository.hasCompletedOnboarding()
-        sessionChecked = true
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    LaunchedEffect(splashDone, sessionChecked) {
-        if (splashDone && sessionChecked && stage == AppLaunchStage.SPLASH) {
+    LaunchedEffect(onboardingPrefs) {
+        onboardingDone = onboardingPrefs.hasCompletedOnboarding()
+        prefsChecked = true
+    }
+
+    LaunchedEffect(splashDone, prefsChecked, currentUser) {
+        if (splashDone && prefsChecked) {
             stage = when {
-                activeUser != null -> AppLaunchStage.HOME
-                !onboardingDone -> AppLaunchStage.ONBOARDING
+                currentUser != null -> AppLaunchStage.HOME
+                stage == AppLaunchStage.SPLASH && !onboardingDone -> AppLaunchStage.ONBOARDING
+                stage == AppLaunchStage.ONBOARDING -> AppLaunchStage.ONBOARDING
                 else -> AppLaunchStage.AUTH
             }
         }
@@ -102,33 +114,35 @@ private fun MotoMetaRoot() {
             AppLaunchStage.ONBOARDING -> OnboardingScreen(
                 onComplete = {
                     scope.launch {
-                        authRepository.setOnboardingCompleted(true)
+                        onboardingPrefs.setOnboardingCompleted(true)
                         onboardingDone = true
-                        stage = if (activeUser != null) AppLaunchStage.HOME else AppLaunchStage.AUTH
+                        stage = if (currentUser != null) AppLaunchStage.HOME else AppLaunchStage.AUTH
                     }
                 }
             )
             AppLaunchStage.AUTH -> AuthScreen(
-                authRepository = authRepository,
-                onAuthSuccess = { signedInUser ->
-                    activeUser = signedInUser
-                    stage = AppLaunchStage.HOME
+                onAuthSuccess = {
+                    currentUser = Firebase.auth.currentUser
+                    if (currentUser != null) {
+                        stage = AppLaunchStage.HOME
+                    }
                 }
             )
             AppLaunchStage.HOME -> {
-                val user = activeUser
+                val user = currentUser
                 if (user != null) {
-                    key(user.id) {
+                    key(user.uid) {
                         MotoMetaApp(
                             currentUser = user,
-                            database = database,
-                            authRepository = authRepository,
                             onSignOut = {
-                                scope.launch {
-                                    authRepository.signOut()
-                                    activeUser = null
-                                    stage = AppLaunchStage.AUTH
-                                }
+                                signOutFromFirebase(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onSignOutComplete = {
+                                        currentUser = null
+                                        stage = AppLaunchStage.AUTH
+                                    }
+                                )
                             }
                         )
                     }
