@@ -17,6 +17,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import android.content.pm.PackageManager
 import android.os.Build
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.OAuthProvider
@@ -35,15 +36,44 @@ internal tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/**
+ * Safely retrieves FirebaseAuth without crashing the process if Firebase failed to initialize
+ * (for example, due to Keystore corruption on older Huawei/EMUI firmware or missing config).
+ */
+fun safeFirebaseAuth(): FirebaseAuth? = try {
+    Firebase.auth
+} catch (t: Throwable) {
+    Log.e("Auth", "FirebaseAuth unavailable: ${t.message}", t)
+    null
+}
+
+fun safeCreateCredentialManager(context: Context): CredentialManager? {
+    if (!isGooglePlayServicesInstalled(context)) return null
+    return try {
+        CredentialManager.create(context)
+    } catch (t: Throwable) {
+        Log.w("Auth", "CredentialManager unavailable: ${t.message}", t)
+        null
+    }
+}
+
 fun attemptAutoSignIn(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    val auth = safeFirebaseAuth() ?: run {
+        onUnauthenticated()
+        return
+    }
+    if (auth.currentUser != null) {
         onAuthSuccess()
+        return
+    }
+    if (credentialManager == null) {
+        onUnauthenticated()
         return
     }
     val activity = context.findActivity() ?: run {
@@ -82,12 +112,22 @@ fun attemptAutoSignIn(
 
 fun onGoogleSignInClicked(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
+    if (credentialManager == null) {
+        onBrowserGoogleSignInClicked(
+            context = context,
+            onAuthSuccess = onAuthSuccess,
+            onAuthError = onAuthError,
+            scope = scope,
+            onAuthCancelled = onAuthCancelled
+        )
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("No se pudo iniciar Google Sign-In sin contexto de pantalla.")
         return
@@ -123,18 +163,21 @@ fun onGoogleSignInClicked(
 }
 
 fun signOutFromFirebase(
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                try {
+                    safeFirebaseAuth()?.signOut()
+                } catch (_: Throwable) {
+                }
                 onSignOutComplete()
             }
         }
@@ -188,19 +231,23 @@ fun onBrowserGoogleSignInClicked(
         return
     }
 
+    val auth = safeFirebaseAuth() ?: run {
+        onAuthError("No se pudo iniciar el servicio de sesión en este dispositivo.")
+        return
+    }
     val provider = OAuthProvider.newBuilder("google.com")
         .addCustomParameter("prompt", "select_account")
         .build()
 
     scope.launch {
         try {
-            val pending = Firebase.auth.pendingAuthResult
+            val pending = auth.pendingAuthResult
             if (pending != null) {
                 pending.await()
                 onAuthSuccess()
                 return@launch
             }
-            Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
+            auth.startActivityForSignInWithProvider(activity, provider).await()
             onAuthSuccess()
         } catch (e: CancellationException) {
             throw e
@@ -235,7 +282,7 @@ fun resumePendingBrowserSignIn(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit
 ) {
-    val pending = Firebase.auth.pendingAuthResult ?: return
+    val pending = safeFirebaseAuth()?.pendingAuthResult ?: return
     scope.launch {
         try {
             pending.await()
@@ -268,9 +315,13 @@ fun signInWithEmail(
         onAuthError("Ingresa tu contraseña.")
         return
     }
+    val auth = safeFirebaseAuth() ?: run {
+        onAuthError("No se pudo iniciar el servicio de sesión en este dispositivo.")
+        return
+    }
     scope.launch {
         try {
-            Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
+            auth.signInWithEmailAndPassword(cleanEmail, password).await()
             onAuthSuccess()
         } catch (e: CancellationException) {
             throw e
@@ -316,9 +367,13 @@ fun registerWithEmail(
             return
         }
     }
+    val auth = safeFirebaseAuth() ?: run {
+        onAuthError("No se pudo iniciar el servicio de sesión en este dispositivo.")
+        return
+    }
     scope.launch {
         try {
-            val result = Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            val result = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
             val user = result.user
             if (user != null) {
                 try {
@@ -360,9 +415,13 @@ fun sendPasswordReset(
         onError("Ingresa un correo electrónico válido.")
         return
     }
+    val auth = safeFirebaseAuth() ?: run {
+        onError("No se pudo iniciar el servicio de sesión en este dispositivo.")
+        return
+    }
     scope.launch {
         try {
-            Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
+            auth.sendPasswordResetEmail(cleanEmail).await()
             onSuccess()
         } catch (e: CancellationException) {
             throw e

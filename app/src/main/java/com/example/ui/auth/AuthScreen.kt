@@ -100,7 +100,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.ui.components.MotoMetaWordmarkLogo
 import com.example.ui.components.pressScale
@@ -132,21 +131,27 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { safeCreateCredentialManager(context) }
     val hasGms = remember(context) { isGooglePlayServicesInstalled(context) }
     val onHuawei = remember { isHuaweiDevice() }
 
     // Keep system status/nav bar icons bright white while this dark hero login screen is displayed
     DisposableEffect(view) {
-        val window = (view.context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val controller = runCatching {
+            val window = (view.context as? Activity)?.window
+            window?.let { WindowCompat.getInsetsController(it, view) }
+        }.getOrNull()
         val prevLightStatus = controller?.isAppearanceLightStatusBars ?: true
         val prevLightNav = controller?.isAppearanceLightNavigationBars ?: true
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
+        runCatching {
+            controller?.isAppearanceLightStatusBars = false
+            controller?.isAppearanceLightNavigationBars = false
+        }
         onDispose {
-            controller?.isAppearanceLightStatusBars = prevLightStatus
-            controller?.isAppearanceLightNavigationBars = prevLightNav
+            runCatching {
+                controller?.isAppearanceLightStatusBars = prevLightStatus
+                controller?.isAppearanceLightNavigationBars = prevLightNav
+            }
         }
     }
 

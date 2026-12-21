@@ -109,7 +109,21 @@ fun MotoMetaApp(
     val context = LocalContext.current
     val currentUserId = currentUser.uid
     val databaseId = remember(context) { context.applicationContext.getString(R.string.firestore_database_id) }
-    val firestore = remember(databaseId) { FirebaseFirestore.getInstance(databaseId) }
+    val firestoreResult = remember(databaseId) { runCatching { FirebaseFirestore.getInstance(databaseId) } }
+    val firestore = firestoreResult.getOrNull()
+    if (firestore == null) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "No se pudo conectar con la base de datos en la nube (${firestoreResult.exceptionOrNull()?.message ?: "error de inicio"}).",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        return
+    }
     val viewModel: MotoMetaViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {

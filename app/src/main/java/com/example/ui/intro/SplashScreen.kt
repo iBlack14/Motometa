@@ -62,15 +62,21 @@ fun SplashScreen(
 ) {
     val view = LocalView.current
     DisposableEffect(view) {
-        val window = (view.context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val controller = runCatching {
+            val window = (view.context as? Activity)?.window
+            window?.let { WindowCompat.getInsetsController(it, view) }
+        }.getOrNull()
         val prevStatus = controller?.isAppearanceLightStatusBars ?: true
         val prevNav = controller?.isAppearanceLightNavigationBars ?: true
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
+        runCatching {
+            controller?.isAppearanceLightStatusBars = false
+            controller?.isAppearanceLightNavigationBars = false
+        }
         onDispose {
-            controller?.isAppearanceLightStatusBars = prevStatus
-            controller?.isAppearanceLightNavigationBars = prevNav
+            runCatching {
+                controller?.isAppearanceLightStatusBars = prevStatus
+                controller?.isAppearanceLightNavigationBars = prevNav
+            }
         }
     }
 
