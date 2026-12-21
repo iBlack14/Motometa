@@ -45,9 +45,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = getDefaultWebClientId(context) ?: run {
         onUnauthenticated()
         return
     }
@@ -89,9 +87,7 @@ fun onGoogleSignInClicked(
         onAuthError("No se pudo iniciar Google Sign-In sin contexto de pantalla.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = getDefaultWebClientId(context) ?: run {
         onAuthError("Falta la configuración de Google Sign-In (default_web_client_id).")
         return
     }
@@ -137,5 +133,15 @@ fun signOutFromFirebase(
                 onSignOutComplete()
             }
         }
+    }
+}
+
+private fun getDefaultWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resId == 0) return null
+    return try {
+        context.getString(resId).takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
     }
 }
