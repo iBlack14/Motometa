@@ -873,7 +873,7 @@ fun ProfileSettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = userName?.takeIf { it.isNotBlank() } ?: "Cuenta de Google",
+                            text = userName?.takeIf { it.isNotBlank() } ?: "Mi cuenta",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )

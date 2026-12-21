@@ -20,6 +20,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.OAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -247,6 +248,151 @@ fun resumePendingBrowserSignIn(
         }
     }
 }
+
+/**
+ * Signs in an existing user via Firebase Auth Email/Password (works on all Android & Huawei devices without GMS).
+ */
+fun signInWithEmail(
+    email: String,
+    password: String,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val cleanEmail = email.trim()
+    if (!EMAIL_REGEX.matches(cleanEmail)) {
+        onAuthError("Ingresa un correo electrónico válido.")
+        return
+    }
+    if (password.isEmpty()) {
+        onAuthError("Ingresa tu contraseña.")
+        return
+    }
+    scope.launch {
+        try {
+            Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            Log.w("Auth", "Email sign-in failed: ${e.errorCode}", e)
+            onAuthError(mapFirebaseAuthError(e.errorCode))
+        } catch (e: Exception) {
+            Log.e("Auth", "Email sign-in error", e)
+            onAuthError("No se pudo iniciar sesión. Verifica tu conexión e inténtalo de nuevo.")
+        }
+    }
+}
+
+/**
+ * Registers a new user via Firebase Auth Email/Password and saves their display name on their Firebase profile.
+ */
+fun registerWithEmail(
+    displayName: String,
+    email: String,
+    password: String,
+    confirmPassword: String,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val cleanName = displayName.trim().take(60)
+    val cleanEmail = email.trim()
+    when {
+        cleanName.length < 2 -> {
+            onAuthError("Ingresa tu nombre o apodo (mínimo 2 caracteres).")
+            return
+        }
+        !EMAIL_REGEX.matches(cleanEmail) -> {
+            onAuthError("Ingresa un correo electrónico válido.")
+            return
+        }
+        password.length < MIN_PASSWORD_LENGTH -> {
+            onAuthError("La contraseña debe tener al menos $MIN_PASSWORD_LENGTH caracteres.")
+            return
+        }
+        password != confirmPassword -> {
+            onAuthError("Las contraseñas no coinciden.")
+            return
+        }
+    }
+    scope.launch {
+        try {
+            val result = Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            val user = result.user
+            if (user != null) {
+                try {
+                    val profileUpdates = UserProfileChangeRequest.Builder()
+                        .setDisplayName(cleanName)
+                        .build()
+                    user.updateProfile(profileUpdates).await()
+                    user.reload().await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Auth", "Failed to save displayName: ${e.message}")
+                }
+            }
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            Log.w("Auth", "Email registration failed: ${e.errorCode}", e)
+            onAuthError(mapFirebaseAuthError(e.errorCode))
+        } catch (e: Exception) {
+            Log.e("Auth", "Email registration error", e)
+            onAuthError("No se pudo crear la cuenta. Verifica tu conexión e inténtalo de nuevo.")
+        }
+    }
+}
+
+/**
+ * Sends a Firebase password reset email.
+ */
+fun sendPasswordReset(
+    email: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val cleanEmail = email.trim()
+    if (!EMAIL_REGEX.matches(cleanEmail)) {
+        onError("Ingresa un correo electrónico válido.")
+        return
+    }
+    scope.launch {
+        try {
+            Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
+            onSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            Log.w("Auth", "Password reset failed: ${e.errorCode}", e)
+            onError(mapFirebaseAuthError(e.errorCode))
+        } catch (e: Exception) {
+            Log.e("Auth", "Password reset error", e)
+            onError("No se pudo enviar el correo de recuperación.")
+        }
+    }
+}
+
+private fun mapFirebaseAuthError(errorCode: String): String = when (errorCode) {
+    "ERROR_INVALID_EMAIL" -> "El formato del correo electrónico no es válido."
+    "ERROR_WRONG_PASSWORD",
+    "ERROR_INVALID_CREDENTIAL" -> "Correo o contraseña incorrectos."
+    "ERROR_USER_NOT_FOUND" -> "No existe una cuenta registrada con este correo."
+    "ERROR_EMAIL_ALREADY_IN_USE" -> "Este correo ya está registrado. Inicia sesión en su lugar."
+    "ERROR_WEAK_PASSWORD" -> "La contraseña es muy débil. Usa al menos 8 caracteres."
+    "ERROR_TOO_MANY_REQUESTS" -> "Demasiados intentos. Espera un momento e inténtalo de nuevo."
+    "ERROR_NETWORK_REQUEST_FAILED" -> "Sin conexión a internet. Verifica tu red."
+    "ERROR_USER_DISABLED" -> "Esta cuenta ha sido deshabilitada."
+    "ERROR_OPERATION_NOT_ALLOWED" ->
+        "El acceso por correo no está activado aún en Firebase Console. Revisa que hayas guardado el cambio."
+    else -> "No se pudo completar la autenticación. Inténtalo nuevamente."
+}
+
+private const val MIN_PASSWORD_LENGTH = 8
+private val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
 
 private fun getDefaultWebClientId(context: Context): String? {
     val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
