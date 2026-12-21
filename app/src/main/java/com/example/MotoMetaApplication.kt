@@ -12,11 +12,24 @@ class MotoMetaApplication : Application() {
         installCrashRecorder()
         super.onCreate()
         try {
-            if (FirebaseApp.getApps(this).isEmpty()) {
+            val app = if (FirebaseApp.getApps(this).isEmpty()) {
                 FirebaseApp.initializeApp(this)
+            } else {
+                FirebaseApp.getApps(this).firstOrNull()
+            }
+            if (app == null) {
+                val hasAppId = resources.getIdentifier("google_app_id", "string", packageName) != 0
+                val hasApiKey = resources.getIdentifier("google_api_key", "string", packageName) != 0
+                val hasProjectId = resources.getIdentifier("project_id", "string", packageName) != 0
+                firebaseInitDiagnostic =
+                    "FirebaseApp=null (appId=$hasAppId, apiKey=$hasApiKey, projectId=$hasProjectId, pkg=$packageName)"
+                Log.e(TAG, firebaseInitDiagnostic!!)
+            } else {
+                firebaseInitDiagnostic = null
             }
         } catch (t: Throwable) {
             firebaseStartupError = describeError(t)
+            firebaseInitDiagnostic = firebaseStartupError
             Log.e(TAG, "Firebase initialization failed", t)
         }
     }
@@ -51,6 +64,9 @@ class MotoMetaApplication : Application() {
 
         @Volatile
         var firebaseStartupError: String? = null
+
+        @Volatile
+        var firebaseInitDiagnostic: String? = null
 
         fun describeError(t: Throwable): String {
             val root = generateSequence(t) { it.cause }.lastOrNull() ?: t

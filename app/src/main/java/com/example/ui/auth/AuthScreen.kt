@@ -179,6 +179,7 @@ fun AuthScreen(
         if (!attemptedAuto) {
             attemptedAuto = true
             resumePendingBrowserSignIn(
+                context = context,
                 scope = scope,
                 onAuthSuccess = onAuthSuccess,
                 onAuthError = { msg -> errorMessage = msg }
@@ -212,7 +213,8 @@ fun AuthScreen(
                     isEmailLoading = false
                     errorMessage = msg
                 },
-                scope = scope
+                scope = scope,
+                context = context
             )
             AuthMode.REGISTER -> registerWithEmail(
                 displayName = displayName,
@@ -227,7 +229,8 @@ fun AuthScreen(
                     isEmailLoading = false
                     errorMessage = msg
                 },
-                scope = scope
+                scope = scope,
+                context = context
             )
         }
     }
@@ -715,7 +718,8 @@ fun AuthScreen(
                                 isResetLoading = false
                                 resetDialogError = msg
                             },
-                            scope = scope
+                            scope = scope,
+                            context = context
                         )
                     },
                     modifier = Modifier.testTag("send_reset_email_button")

@@ -112,7 +112,7 @@ private fun MotoMetaRoot() {
 
     val onboardingPrefs = remember(context) { OnboardingPreferences(context) }
     val credentialManager = remember(context) { safeCreateCredentialManager(context) }
-    val firebaseAuth = remember { safeFirebaseAuth() }
+    val firebaseAuth = remember(context) { safeFirebaseAuth(context) }
 
     if (startupError != null) {
         StartupRecoveryScreen(
@@ -186,7 +186,7 @@ private fun MotoMetaRoot() {
             )
             AppLaunchStage.AUTH -> AuthScreen(
                 onAuthSuccess = {
-                    currentUser = runCatching { safeFirebaseAuth()?.currentUser }.getOrNull()
+                    currentUser = runCatching { safeFirebaseAuth(context)?.currentUser }.getOrNull()
                     if (currentUser != null) {
                         stage = AppLaunchStage.HOME
                     }

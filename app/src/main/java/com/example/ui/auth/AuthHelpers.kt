@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.MotoMetaApplication
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -17,12 +18,14 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import android.content.pm.PackageManager
 import android.os.Build
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -36,15 +39,112 @@ internal tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+@Volatile
+var lastAuthInitError: String? = null
+
+@Volatile
+private var attemptedCryptoPrefsRecovery = false
+
+private fun authUnavailableMessage(): String {
+    val detail = (lastAuthInitError ?: MotoMetaApplication.firebaseInitDiagnostic)?.take(240)
+    return if (!detail.isNullOrBlank()) {
+        "No se pudo iniciar el servicio de sesión en este dispositivo.\n$detail"
+    } else {
+        "No se pudo iniciar el servicio de sesión en este dispositivo."
+    }
+}
+
+private fun formatAuthInitError(t: Throwable): String {
+    val summary = MotoMetaApplication.describeError(t)
+    val frame = t.stackTrace.firstOrNull {
+        it.className.contains("firebase") ||
+            it.className.contains("gms") ||
+            it.className.contains("tink") ||
+            it.className.contains("keystore", ignoreCase = true)
+    }?.let { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+    return if (!frame.isNullOrBlank()) "$summary ($frame)" else summary
+}
+
+private fun clearCorruptedFirebaseAuthCryptoPrefs(context: Context): Boolean {
+    return try {
+        val prefsDir = File(context.dataDir, "shared_prefs")
+        val files = prefsDir.listFiles { _, name ->
+            name.startsWith("com.google.firebase.auth.api.crypto.") && name.endsWith(".xml")
+        } ?: return false
+        var clearedAny = false
+        for (file in files) {
+            val prefName = file.name.removeSuffix(".xml")
+            context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+            file.delete()
+            clearedAny = true
+        }
+        clearedAny
+    } catch (t: Throwable) {
+        Log.w("Auth", "Failed clearing crypto prefs: ${t.message}")
+        false
+    }
+}
+
 /**
  * Safely retrieves FirebaseAuth without crashing the process if Firebase failed to initialize
  * (for example, due to Keystore corruption on older Huawei/EMUI firmware or missing config).
+ * On first failure, retries after checking FirebaseApp initialization and clearing corrupted
+ * Firebase Auth crypto preferences if present.
  */
-fun safeFirebaseAuth(): FirebaseAuth? = try {
-    Firebase.auth
-} catch (t: Throwable) {
-    Log.e("Auth", "FirebaseAuth unavailable: ${t.message}", t)
-    null
+fun safeFirebaseAuth(context: Context? = null): FirebaseAuth? {
+    val appCtx = context?.applicationContext
+    if (appCtx != null) {
+        try {
+            if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                val app = FirebaseApp.initializeApp(appCtx)
+                if (app == null) {
+                    val hasAppId = appCtx.resources.getIdentifier("google_app_id", "string", appCtx.packageName) != 0
+                    val hasApiKey = appCtx.resources.getIdentifier("google_api_key", "string", appCtx.packageName) != 0
+                    val hasProjectId = appCtx.resources.getIdentifier("project_id", "string", appCtx.packageName) != 0
+                    lastAuthInitError =
+                        "FirebaseApp=null (appId=$hasAppId, apiKey=$hasApiKey, projectId=$hasProjectId, pkg=${appCtx.packageName})"
+                    Log.e("Auth", lastAuthInitError!!)
+                    return null
+                }
+            }
+        } catch (t: Throwable) {
+            lastAuthInitError = formatAuthInitError(t)
+            Log.e("Auth", "FirebaseApp init failed: $lastAuthInitError", t)
+            return null
+        }
+    }
+
+    return try {
+        val auth = FirebaseAuth.getInstance()
+        lastAuthInitError = null
+        auth
+    } catch (t: Throwable) {
+        val firstError = formatAuthInitError(t)
+        Log.e("Auth", "FirebaseAuth unavailable: $firstError", t)
+
+        if (appCtx != null && !attemptedCryptoPrefsRecovery) {
+            attemptedCryptoPrefsRecovery = true
+            val cleared = clearCorruptedFirebaseAuthCryptoPrefs(appCtx)
+            if (cleared) {
+                try {
+                    val recovered = FirebaseAuth.getInstance()
+                    lastAuthInitError = null
+                    Log.i("Auth", "FirebaseAuth recovered after clearing corrupted crypto prefs")
+                    return recovered
+                } catch (retryErr: Throwable) {
+                    lastAuthInitError = formatAuthInitError(retryErr)
+                    Log.e("Auth", "FirebaseAuth retry failed: $lastAuthInitError", retryErr)
+                    return null
+                }
+            }
+        }
+
+        lastAuthInitError = firstError
+        null
+    }
 }
 
 fun safeCreateCredentialManager(context: Context): CredentialManager? {
@@ -64,7 +164,7 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    val auth = safeFirebaseAuth() ?: run {
+    val auth = safeFirebaseAuth(context) ?: run {
         onUnauthenticated()
         return
     }
@@ -231,8 +331,8 @@ fun onBrowserGoogleSignInClicked(
         return
     }
 
-    val auth = safeFirebaseAuth() ?: run {
-        onAuthError("No se pudo iniciar el servicio de sesión en este dispositivo.")
+    val auth = safeFirebaseAuth(context) ?: run {
+        onAuthError(authUnavailableMessage())
         return
     }
     val provider = OAuthProvider.newBuilder("google.com")
@@ -278,11 +378,12 @@ fun onBrowserGoogleSignInClicked(
  * Completes a pending browser OAuth sign-in if Android recreated the Activity while the browser was open.
  */
 fun resumePendingBrowserSignIn(
+    context: Context? = null,
     scope: CoroutineScope,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit
 ) {
-    val pending = safeFirebaseAuth()?.pendingAuthResult ?: return
+    val pending = safeFirebaseAuth(context)?.pendingAuthResult ?: return
     scope.launch {
         try {
             pending.await()
@@ -304,7 +405,8 @@ fun signInWithEmail(
     password: String,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    context: Context? = null
 ) {
     val cleanEmail = email.trim()
     if (!EMAIL_REGEX.matches(cleanEmail)) {
@@ -315,8 +417,8 @@ fun signInWithEmail(
         onAuthError("Ingresa tu contraseña.")
         return
     }
-    val auth = safeFirebaseAuth() ?: run {
-        onAuthError("No se pudo iniciar el servicio de sesión en este dispositivo.")
+    val auth = safeFirebaseAuth(context) ?: run {
+        onAuthError(authUnavailableMessage())
         return
     }
     scope.launch {
@@ -345,7 +447,8 @@ fun registerWithEmail(
     confirmPassword: String,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    context: Context? = null
 ) {
     val cleanName = displayName.trim().take(60)
     val cleanEmail = email.trim()
@@ -367,8 +470,8 @@ fun registerWithEmail(
             return
         }
     }
-    val auth = safeFirebaseAuth() ?: run {
-        onAuthError("No se pudo iniciar el servicio de sesión en este dispositivo.")
+    val auth = safeFirebaseAuth(context) ?: run {
+        onAuthError(authUnavailableMessage())
         return
     }
     scope.launch {
@@ -408,15 +511,16 @@ fun sendPasswordReset(
     email: String,
     onSuccess: () -> Unit,
     onError: (String) -> Unit,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    context: Context? = null
 ) {
     val cleanEmail = email.trim()
     if (!EMAIL_REGEX.matches(cleanEmail)) {
         onError("Ingresa un correo electrónico válido.")
         return
     }
-    val auth = safeFirebaseAuth() ?: run {
-        onError("No se pudo iniciar el servicio de sesión en este dispositivo.")
+    val auth = safeFirebaseAuth(context) ?: run {
+        onError(authUnavailableMessage())
         return
     }
     scope.launch {
