@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,11 +75,21 @@ fun GoalsScreen(
     val currency = snapshot.profile.currencyCode
     var filter by remember { mutableStateOf(GoalFilter.ALL) }
 
-    val filteredGoals = remember(snapshot.goals, filter) {
+    // Active goals first (closest to completion on top), completed ones last
+    val sortedGoals = remember(snapshot.goals) {
+        snapshot.goals.sortedWith(
+            compareBy<SavingsGoal> { it.completed }.thenByDescending { it.progressFraction }
+        )
+    }
+    val activeCount = snapshot.goals.count { !it.completed }
+    val doneCount = snapshot.goals.size - activeCount
+    val totalRemaining = snapshot.goals.sumOf { it.remainingAmount }
+
+    val filteredGoals = remember(sortedGoals, filter) {
         when (filter) {
-            GoalFilter.ALL -> snapshot.goals
-            GoalFilter.ACTIVE -> snapshot.goals.filter { !it.completed }
-            GoalFilter.DONE -> snapshot.goals.filter { it.completed }
+            GoalFilter.ALL -> sortedGoals
+            GoalFilter.ACTIVE -> sortedGoals.filter { !it.completed }
+            GoalFilter.DONE -> sortedGoals.filter { it.completed }
         }
     }
 
@@ -138,25 +149,86 @@ fun GoalsScreen(
                             .fillMaxWidth()
                             .height(10.dp)
                             .clip(CircleShape),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (combinedProgress >= 1f && snapshot.totalGoalsTarget > 0.0) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         gapSize = 0.dp,
                         drawStopIndicator = {}
                     )
+
+                    if (snapshot.goals.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SummaryStat(
+                                label = "Activas",
+                                value = activeCount.toString(),
+                                modifier = Modifier.weight(0.8f)
+                            )
+                            SummaryStat(
+                                label = "Completadas",
+                                value = doneCount.toString(),
+                                valueColor = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SummaryStat(
+                                label = "Por ahorrar",
+                                value = formatCurrency(totalRemaining, currency),
+                                modifier = Modifier.weight(1.3f)
+                            )
+                        }
+                    }
                 }
             }
             }
         }
 
+        // Section header with create action
+        if (snapshot.goals.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Tus metas",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    FilledTonalButton(
+                        onClick = onCreateGoal,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.testTag("goals_new_goal_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Nueva meta", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+
         // Filter Chips
-        item {
+        if (snapshot.goals.isNotEmpty()) item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GoalFilter.entries.forEach { option ->
                     val selected = filter == option
+                    val count = when (option) {
+                        GoalFilter.ALL -> snapshot.goals.size
+                        GoalFilter.ACTIVE -> activeCount
+                        GoalFilter.DONE -> doneCount
+                    }
                     FilterChip(
                         selected = selected,
                         onClick = { filter = option },
-                        label = { Text(option.label) },
+                        label = { Text("${option.label} · $count") },
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selected,
@@ -191,6 +263,7 @@ fun GoalsScreen(
         } else {
             items(filteredGoals, key = { it.id }) { goal ->
                 GoalCard(
+                    modifier = Modifier.animateItem(),
                     goal = goal,
                     currencyCode = currency,
                     onClick = { onOpenGoalDetail(goal) },
@@ -204,6 +277,7 @@ fun GoalsScreen(
 
 @Composable
 private fun GoalCard(
+    modifier: Modifier = Modifier,
     goal: SavingsGoal,
     currencyCode: String,
     onClick: () -> Unit,
@@ -214,7 +288,7 @@ private fun GoalCard(
     val accent = if (goal.completed) MaterialTheme.colorScheme.tertiary else category.accentColor()
 
     CockpitCard(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = spring())
             .testTag("goal_card_${goal.id}"),
@@ -371,6 +445,43 @@ private fun GoalCard(
                     Text("Aportar", style = MaterialTheme.typography.labelMedium)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SummaryStat(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    fontWeight = FontWeight.Bold
+                ),
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

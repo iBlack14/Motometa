@@ -16,9 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Edit
@@ -52,12 +56,15 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.PhotoStorage
+import com.example.data.SavingsGoal
 import com.example.data.formatCurrency
 import com.example.data.monthFullName
+import com.example.ui.components.AnimatedCurrencyText
 import com.example.ui.components.CockpitCard
+import com.example.ui.components.accentColor
+import com.example.ui.components.icon
 import com.example.ui.components.DepositRow
 import com.example.ui.components.EmptyStatePanel
-import com.example.ui.components.KpiTile
 import com.example.ui.components.LivePulseDot
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.TachometerGauge
@@ -90,6 +97,10 @@ fun DashboardScreen(
     } else 0f
     val monthlyMet = snapshot.profile.monthlyTarget > 0.0 &&
         snapshot.thisMonthSaved >= snapshot.profile.monthlyTarget
+
+    val activeGoals = remember(snapshot.goals) {
+        snapshot.goals.filter { !it.completed }.sortedByDescending { it.progressFraction }
+    }
 
     val heroInteraction = remember {
         androidx.compose.foundation.interaction.MutableInteractionSource()
@@ -370,98 +381,46 @@ fun DashboardScreen(
             }
         }
 
-        // 3. Monthly Telemetry KPI Strip
+        // 3. This Month card (single source for monthly pace)
         item {
             StaggeredReveal(delayMillis = 120L) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                KpiTile(
-                    label = monthFullName(snapshot.currentMonth),
-                    value = formatCurrency(snapshot.thisMonthSaved, currency),
-                    badge = if (monthlyMet) "Meta cumplida" else "${(monthlyProgress * 100).toInt()}% de la meta",
-                    badgeColor = if (monthlyMet) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
+                ThisMonthCard(
+                    monthLabel = monthFullName(snapshot.currentMonth),
+                    saved = snapshot.thisMonthSaved,
+                    target = snapshot.profile.monthlyTarget,
+                    averagePace = snapshot.averageMonthlyPace,
+                    progress = monthlyProgress,
+                    met = monthlyMet,
+                    currency = currency,
+                    onClick = onOpenProgress
                 )
-                KpiTile(
-                    label = "Meta mensual",
-                    value = formatCurrency(snapshot.profile.monthlyTarget, currency),
-                    badge = "${snapshot.goals.size} ${if (snapshot.goals.size == 1) "meta" else "metas"}",
-                    badgeColor = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.weight(1f).clickable(onClick = onOpenProgress)
-                )
-            }
             }
         }
 
-        // 4. Compact Monthly Pace Bar Card
-        item {
-            StaggeredReveal(delayMillis = 170L) {
-            CockpitCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onOpenProgress
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // 4. Active goals carousel
+        if (activeGoals.isNotEmpty()) {
+            item {
+                StaggeredReveal(delayMillis = 170L) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeader(
+                            title = "Tus metas activas",
+                            actionLabel = "Ver todas",
+                            onAction = onOpenGoals
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoGraph,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Ritmo del mes",
-                                style = MaterialTheme.typography.titleSmall
-                            )
+                            items(activeGoals.take(6), key = { it.id }) { goal ->
+                                GoalMiniCard(
+                                    goal = goal,
+                                    currency = currency,
+                                    onClick = onOpenGoals
+                                )
+                            }
                         }
-                        Text(
-                            text = "Ver gráficos",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { monthlyProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(9.dp)
-                            .clip(CircleShape),
-                        color = if (monthlyMet) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        gapSize = 0.dp,
-                        drawStopIndicator = {}
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "${formatCurrency(snapshot.thisMonthSaved, currency)} ahorrado",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Promedio: ${formatCurrency(snapshot.averageMonthlyPace, currency)}/mes",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
-            }
             }
         }
 
@@ -469,22 +428,11 @@ fun DashboardScreen(
         item {
             StaggeredReveal(delayMillis = 220L) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Aportes recientes",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                if (snapshot.goals.isNotEmpty()) {
-                    TextButton(onClick = onOpenGoals) {
-                        Text("Ver metas")
-                    }
-                }
-            }
+            SectionHeader(
+                title = "Aportes recientes",
+                actionLabel = if (snapshot.recentDeposits.isNotEmpty()) "Ver historial" else null,
+                onAction = onOpenProgress
+            )
 
             if (snapshot.recentDeposits.isEmpty()) {
                 EmptyStatePanel(
@@ -505,6 +453,234 @@ fun DashboardScreen(
             }
             }
             }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction) {
+                Text(actionLabel)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThisMonthCard(
+    monthLabel: String,
+    saved: Double,
+    target: Double,
+    averagePace: Double,
+    progress: Float,
+    met: Boolean,
+    currency: String,
+    onClick: () -> Unit
+) {
+    val accent = if (met) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+    CockpitCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoGraph,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "ESTE MES · ${monthLabel.uppercase()}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Ver análisis",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                AnimatedCurrencyText(
+                    amount = saved,
+                    currencyCode = currency,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (target > 0.0) {
+                    Surface(shape = CircleShape, color = accent.copy(alpha = 0.12f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            if (met) LivePulseDot(color = accent)
+                            Text(
+                                text = if (met) "Meta cumplida" else "${(progress * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = accent
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (target > 0.0) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(9.dp)
+                        .clip(CircleShape),
+                    color = accent,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (met) {
+                            "+${formatCurrency(saved - target, currency)} sobre ${formatCurrency(target, currency)}"
+                        } else {
+                            "Faltan ${formatCurrency(target - saved, currency)} de ${formatCurrency(target, currency)}"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Prom. ${formatCurrency(averagePace, currency)}/mes",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Text(
+                    text = "Define una meta mensual en tu perfil para medir tu ritmo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoalMiniCard(
+    goal: SavingsGoal,
+    currency: String,
+    onClick: () -> Unit
+) {
+    val category = goal.categoryEnum
+    val accent = category.accentColor()
+    CockpitCard(
+        modifier = Modifier
+            .width(176.dp)
+            .testTag("dashboard_goal_${goal.id}"),
+        onClick = onClick
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = category.icon(),
+                        contentDescription = category.labelEs,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = "${(goal.progressFraction * 100).toInt()}%",
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    color = accent
+                )
+            }
+            Text(
+                text = goal.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            LinearProgressIndicator(
+                progress = { goal.progressFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape),
+                color = accent,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                gapSize = 0.dp,
+                drawStopIndicator = {}
+            )
+            Text(
+                text = "Faltan ${formatCurrency(goal.remainingAmount, currency)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
