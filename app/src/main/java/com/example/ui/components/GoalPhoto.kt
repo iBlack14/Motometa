@@ -128,7 +128,6 @@ fun GoalPhotoImage(
                         .data(model.file)
                         .memoryCacheKey("${model.file.absolutePath}_${model.version}")
                         .diskCacheKey("${model.file.absolutePath}_${model.version}")
-                        .crossfade(true)
                         .build()
                 },
                 contentDescription = contentDescription,

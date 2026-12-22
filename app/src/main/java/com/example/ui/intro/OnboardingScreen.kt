@@ -98,9 +98,9 @@ private val onboardingSlides = listOf(
         description = "Sube la foto de tu moto, guarda su ficha técnica y mantén tu objetivo claro todos los días."
     ),
     OnboardingSlide(
-        badge = "METAS POR CATEGORÍA",
-        title = "Organiza cada\npeso de tu ahorro",
-        description = "Separa objetivos para la moto, casco, escape, mantenimiento o seguro con progreso en tiempo real."
+        badge = "TUS METAS CON FOTO",
+        title = "Organiza cada\nsol de tu ahorro",
+        description = "Crea una meta por cada cosa que quieres comprar, con su foto, y mira su progreso en tiempo real."
     ),
     OnboardingSlide(
         badge = "PROGRESO MENSUAL",

@@ -300,8 +300,8 @@ fun AmountCard(
 private fun symbolFieldWidth(symbol: String, style: TextStyle): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val px = measurer.measure(symbol.ifEmpty { "Bs" } + "W", style).size.width
-    return with(density) { px.toDp() }
+    val px = measurer.measure(symbol.ifEmpty { "Bs" }, style).size.width
+    return with(density) { px.toDp() + 4.dp } // + room for the cursor
 }
 
 /** "¿Para cuándo?" button that opens the calendar. */

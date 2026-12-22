@@ -75,12 +75,13 @@ class GoalsScreenshotTest {
     )
 
     private fun settle() {
-        compose.waitForIdle()
-        Thread.sleep(1200)
-        compose.mainClock.advanceTimeBy(2_000)
-        compose.waitForIdle()
-        Thread.sleep(400)
-        compose.mainClock.advanceTimeBy(1_000)
+        // Coil decodes on a background thread: give it several rounds to deliver every photo.
+        repeat(6) {
+            compose.waitForIdle()
+            Thread.sleep(500)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            compose.mainClock.advanceTimeBy(1_000)
+        }
         compose.waitForIdle()
     }
 
