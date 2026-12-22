@@ -29,6 +29,7 @@ class MotoMetaRepository(
     private fun goalsCol(uid: String) = userDoc(uid).collection("goals")
     private fun depositsCol(uid: String) = userDoc(uid).collection("deposits")
     private fun paymentAccountsCol(uid: String) = userDoc(uid).collection("paymentAccounts")
+    private fun pendingPaymentsCol(uid: String) = userDoc(uid).collection("pendingPayments")
 
     fun observeUserProfile(): Flow<UserProfile?> = flow {
         val uid = requireUserId()
@@ -102,6 +103,23 @@ class MotoMetaRepository(
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(PaymentAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAtMillis }
+                }
+                .catch { error ->
+                    logStreamErrorIfStillSignedIn(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observePendingPayments(): Flow<List<PendingPayment>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/pendingPayments"
+        emitAll(
+            pendingPaymentsCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PendingPayment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAtMillis }
                 }
                 .catch { error ->
@@ -583,6 +601,15 @@ class MotoMetaRepository(
         val uid = requireUserId()
         require(accountId.isNotBlank()) { "Cuenta inválida." }
         paymentAccountsCol(uid).document(accountId).delete().await()
+    }
+
+    suspend fun deletePendingPayment(paymentId: String): Result<Unit> = runMutation(
+        operationType = OperationType.DELETE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/pendingPayments/$paymentId" }
+    ) {
+        val uid = requireUserId()
+        require(paymentId.isNotBlank()) { "Pago pendiente inválido." }
+        pendingPaymentsCol(uid).document(paymentId).delete().await()
     }
 
     private fun logStreamErrorIfStillSignedIn(

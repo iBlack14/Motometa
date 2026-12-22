@@ -1,9 +1,26 @@
 package com.example.ui.sheets
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.DrawableRes
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.notifications.EfectibankPaymentBus
+import com.example.notifications.GmailEfectibankSync
+import com.example.notifications.GmailSyncOutcome
+import com.example.ui.auth.findActivity
+import com.google.android.gms.auth.api.identity.Identity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -98,7 +115,8 @@ private data class AccountBrandStyle(
     val primary: Color,
     val secondary: Color,
     val icon: ImageVector,
-    @param:DrawableRes val logoRes: Int? = null
+    @param:DrawableRes val logoRes: Int? = null,
+    val logoBackground: Color? = null
 )
 
 private fun PaymentAccountType.brandStyle(): AccountBrandStyle = when (this) {
@@ -113,6 +131,13 @@ private fun PaymentAccountType.brandStyle(): AccountBrandStyle = when (this) {
         secondary = Color(0xFF22D3EE),
         icon = Icons.Rounded.QrCode2,
         logoRes = R.drawable.ic_brand_plin
+    )
+    PaymentAccountType.EFECTIBANK -> AccountBrandStyle(
+        primary = Color(0xFF0047FF),
+        secondary = Color(0xFF3B82F6),
+        icon = Icons.Rounded.AccountBalance,
+        logoRes = R.drawable.ic_brand_efectibank,
+        logoBackground = Color.White
     )
     PaymentAccountType.BANK -> AccountBrandStyle(
         primary = Color(0xFF0D47A1),
@@ -146,7 +171,7 @@ private fun AccountBrandMark(
             contentScale = ContentScale.Fit,
             modifier = modifier
                 .size(logoSize)
-                .background(style.primary.copy(alpha = 0.9f))
+                .background(style.logoBackground ?: style.primary.copy(alpha = 0.9f))
         )
     } else {
         Icon(
@@ -161,6 +186,7 @@ private fun AccountBrandMark(
 @Composable
 fun PaymentAccountsSheet(
     accounts: List<PaymentAccount>,
+    userId: String = "",
     defaultCurrencyCode: String,
     isSaving: Boolean,
     onDismiss: () -> Unit,
@@ -215,7 +241,7 @@ fun PaymentAccountsSheet(
             SheetHeader(
                 icon = Icons.Rounded.QrCode2,
                 title = "Mis cuentas y QR",
-                subtitle = "Guarda Yape, Plin o bancos para copiar y compartir",
+                subtitle = "Guarda Yape, Plin, Efectibank o bancos",
                 onClose = onDismiss
             )
         },
@@ -231,6 +257,11 @@ fun PaymentAccountsSheet(
             )
         }
     ) {
+        EfectibankGmailDetectorCard(
+            userId = userId,
+            onNotify = onNotify
+        )
+
         if (accounts.isEmpty()) {
             EmptyAccountsCard(
                 onAddClick = {
@@ -1315,5 +1346,258 @@ private fun PaymentAccountEditorSheet(
             )
         }
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun EfectibankGmailDetectorCard(
+    userId: String,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var listenerEnabled by remember {
+        mutableStateOf(EfectibankPaymentBus.isListenerEnabled(context))
+    }
+    var gmailLinked by remember {
+        mutableStateOf(GmailEfectibankSync.isLinked(context))
+    }
+    var syncingGmail by remember { mutableStateOf(false) }
+
+    val gmailConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val activity = context.findActivity()
+        if (result.resultCode == Activity.RESULT_OK && result.data != null && activity != null) {
+            scope.launch {
+                syncingGmail = true
+                runCatching {
+                    val authResult = Identity.getAuthorizationClient(activity)
+                        .getAuthorizationResultFromIntent(result.data)
+                    val token = authResult.accessToken
+                    if (token.isNullOrBlank()) {
+                        onNotify("No se recibió autorización de Gmail.")
+                    } else {
+                        GmailEfectibankSync.setLinked(context, true)
+                        gmailLinked = true
+                        val syncRes = GmailEfectibankSync.syncWithAccessToken(context, token)
+                        syncRes.onSuccess { payments ->
+                            val first = payments.firstOrNull()
+                            if (first != null) {
+                                EfectibankPaymentBus.emit(first)
+                                onNotify("Gmail vinculado • Pago de S/ ${first.amountText} detectado")
+                            } else {
+                                onNotify("Gmail vinculado. No hay pagos nuevos de Efectibank.")
+                            }
+                        }.onFailure { err ->
+                            onNotify(err.message ?: "Error al leer correos de Gmail.")
+                        }
+                    }
+                }.onFailure { err ->
+                    onNotify(err.localizedMessage ?: "No se pudo completar la vinculación de Gmail.")
+                }
+                syncingGmail = false
+            }
+        } else {
+            syncingGmail = false
+            onNotify("Vinculación de Gmail cancelada.")
+        }
+    }
+
+    val postNotifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            onNotify("Activa el permiso de notificaciones para recibir avisos de Efectibank.")
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                listenerEnabled = EfectibankPaymentBus.isListenerEnabled(context)
+                gmailLinked = GmailEfectibankSync.isLinked(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val efectibankStyle = PaymentAccountType.EFECTIBANK.brandStyle()
+    val isActive = gmailLinked || listenerEnabled
+    val statusColor = if (isActive) Color(0xFF10B981) else efectibankStyle.primary
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = statusColor.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color.White),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AccountBrandMark(
+                        style = efectibankStyle,
+                        iconSize = 18.dp,
+                        logoSize = 34.dp,
+                        fallbackTint = efectibankStyle.primary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Detector Gmail • Efectibank",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = when {
+                            gmailLinked -> "Gmail vinculado: lee constancias de notificaciones@efectiva.com.pe"
+                            listenerEnabled -> "Notificaciones activas para Efectibank"
+                            else -> "Vincula tu Gmail para detectar pagos de Efectibank sin depender de notificaciones"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = statusColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = if (isActive) "Activo" else "Inactivo",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    val activity = context.findActivity()
+                    if (activity == null) {
+                        onNotify("No se pudo abrir la autorización de Google.")
+                        return@Button
+                    }
+                    scope.launch {
+                        syncingGmail = true
+                        when (val outcome = GmailEfectibankSync.authorizeAndSync(activity)) {
+                            is GmailSyncOutcome.NeedsConsent -> {
+                                gmailConsentLauncher.launch(
+                                    IntentSenderRequest.Builder(outcome.intentSender).build()
+                                )
+                            }
+                            is GmailSyncOutcome.Synced -> {
+                                gmailLinked = true
+                                syncingGmail = false
+                                val first = outcome.payments.firstOrNull()
+                                if (first != null) {
+                                    EfectibankPaymentBus.emit(first)
+                                    onNotify("Pago detectado: S/ ${first.amountText}")
+                                } else {
+                                    onNotify("Gmail sincronizado. Sin pagos nuevos de Efectibank.")
+                                }
+                            }
+                            is GmailSyncOutcome.LaunchedBrowser -> {
+                                syncingGmail = false
+                                onNotify("Autoriza Gmail en el navegador para completar la vinculación.")
+                            }
+                            is GmailSyncOutcome.Failed -> {
+                                syncingGmail = false
+                                onNotify(outcome.message)
+                            }
+                        }
+                    }
+                },
+                enabled = !syncingGmail,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = efectibankStyle.primary,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (syncingGmail) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = if (gmailLinked) "Sincronizar Gmail ahora" else "Vincular mi Gmail",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val hasNotifPerm = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!hasNotifPerm) {
+                            postNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }.onFailure {
+                        onNotify("Abre Ajustes > Acceso a notificaciones y activa MotoMeta.")
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (listenerEnabled) "Notificaciones en tiempo real: Activas" else "Activar también por notificaciones",
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor
+                )
+            }
+
+            if (userId.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        if (PaymentQrHelper.copyToClipboard(context, "MotoMeta UID", userId)) {
+                            onNotify("UID copiado para vincular Google Apps Script")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Copiar mi UID (sincronización en la nube)",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ import com.example.data.MotoMetaRepository
 import com.example.data.Motorcycle
 import com.example.data.PaymentAccount
 import com.example.data.PaymentAccountType
+import com.example.data.PendingPayment
 import com.example.data.SavingsDeposit
 import com.example.data.SavingsGoal
 import com.example.data.UiState
@@ -112,6 +113,14 @@ class MotoMetaViewModel(
 
     val paymentAccounts: StateFlow<List<PaymentAccount>> =
         repository.observePaymentAccounts()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val pendingPayments: StateFlow<List<PendingPayment>> =
+        repository.observePendingPayments()
             .catch { error ->
                 if (error is CancellationException) throw error
                 emit(emptyList())
@@ -409,6 +418,12 @@ class MotoMetaViewModel(
             repository.deletePaymentAccount(accountId).also {
                 if (it.isSuccess) onSuccess()
             }
+        }
+    }
+
+    fun dismissPendingPayment(paymentId: String) {
+        viewModelScope.launch {
+            repository.deletePendingPayment(paymentId)
         }
     }
 

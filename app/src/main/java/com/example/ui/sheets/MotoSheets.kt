@@ -613,6 +613,8 @@ fun DepositSheet(
     preselectedGoalId: String?,
     currencyCode: String,
     isSaving: Boolean,
+    initialAmount: String = "",
+    initialNote: String = "",
     onDismiss: () -> Unit,
     onCreateGoalRequested: () -> Unit,
     onSave: (goalId: String, amount: Double, year: Int, month: Int, day: Int, note: String) -> Unit
@@ -625,9 +627,9 @@ fun DepositSheet(
                 ?: ""
         )
     }
-    var amountText by remember { mutableStateOf("") }
+    var amountText by remember(initialAmount) { mutableStateOf(initialAmount) }
     var dateIso by remember { mutableStateOf(utcMillisToIsoDate(todayUtcMillis())) }
-    var noteText by remember { mutableStateOf("") }
+    var noteText by remember(initialNote) { mutableStateOf(initialNote) }
     var showErrors by remember { mutableStateOf(false) }
 
     val selectedGoal = goals.firstOrNull { it.id == selectedGoalId }

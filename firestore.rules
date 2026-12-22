@@ -41,7 +41,7 @@ service cloud.firestore {
     }
 
     function isValidPaymentAccountType(type) {
-      return type in ['YAPE', 'PLIN', 'BANK', 'WALLET', 'OTHER'];
+      return type in ['YAPE', 'PLIN', 'EFECTIBANK', 'BANK', 'WALLET', 'OTHER'];
     }
 
     // --- Schema Validation Helpers ---
@@ -224,6 +224,13 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['type', 'label', 'holderName', 'accountNumber', 'interbankCode', 'currencyCode', 'notes', 'qrBase64', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(accountId);
+      }
+
+      // Pending Payments subcollection (populated by cloud sync / Google Apps Script)
+      match /pendingPayments/{paymentId} {
+        allow get: if isOwner(userId) && isValidId(paymentId);
+        allow list: if isOwner(userId);
+        allow delete: if isOwner(userId) && isValidId(paymentId);
       }
     }
   }

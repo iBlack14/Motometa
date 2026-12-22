@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -54,6 +55,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.OnboardingPreferences
+import com.example.notifications.EfectibankPaymentBus
+import com.example.notifications.GmailEfectibankSync
+import androidx.lifecycle.lifecycleScope
 import com.example.ui.MotoMetaApp
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.safeCreateCredentialManager
@@ -90,10 +94,31 @@ class MainActivity : ComponentActivity() {
         }.onFailure { err ->
             Log.w("MainActivity", "enableEdgeToEdge skipped: ${err.message}")
         }
+        EfectibankPaymentBus.emitFromIntent(intent)
+        handleGmailOAuthIntent(intent)
         setContent {
             MotoMetaTheme {
                 MotoMetaRoot()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        EfectibankPaymentBus.emitFromIntent(intent)
+        handleGmailOAuthIntent(intent)
+    }
+
+    private fun handleGmailOAuthIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != GmailEfectibankSync.REDIRECT_SCHEME) return
+        lifecycleScope.launch {
+            val result = GmailEfectibankSync.handleOAuthRedirect(applicationContext, uri)
+            result?.onSuccess { payments ->
+                payments.firstOrNull()?.let { EfectibankPaymentBus.emit(it) }
+            }
+            intent.data = null
         }
     }
 }

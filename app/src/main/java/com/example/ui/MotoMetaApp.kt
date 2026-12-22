@@ -69,6 +69,10 @@ import com.example.R
 import com.example.data.MotoMetaRepository
 import com.example.data.SavingsGoal
 import com.example.data.UiState
+import com.example.notifications.EfectibankPaymentBus
+import com.example.notifications.GmailEfectibankSync
+import com.example.notifications.GmailSyncOutcome
+import com.example.ui.auth.findActivity
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.ui.text.font.FontStyle
@@ -140,6 +144,7 @@ fun MotoMetaApp(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val paymentAccounts by viewModel.paymentAccounts.collectAsStateWithLifecycle()
+    val pendingPayments by viewModel.pendingPayments.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     var activeToast by remember { mutableStateOf<MotoToastData?>(null) }
     var nextToastId by remember { mutableIntStateOf(0) }
@@ -160,8 +165,32 @@ fun MotoMetaApp(
     var detailGoalId by remember { mutableStateOf<String?>(null) }
     var showDepositSheet by remember { mutableStateOf(false) }
     var depositPreselectedGoalId by remember { mutableStateOf<String?>(null) }
+    var depositPrefillAmount by remember { mutableStateOf("") }
+    var depositPrefillNote by remember { mutableStateOf("") }
+    var activePendingPaymentId by remember { mutableStateOf<String?>(null) }
     var showProfileSheet by remember { mutableStateOf(false) }
     var showPaymentAccountsSheet by remember { mutableStateOf(false) }
+
+    val pendingEfectibankPayment by EfectibankPaymentBus.pendingPayment.collectAsStateWithLifecycle()
+    LaunchedEffect(currentUserId) {
+        if (GmailEfectibankSync.isLinked(context)) {
+            val activity = context.findActivity() ?: return@LaunchedEffect
+            val outcome = GmailEfectibankSync.authorizeAndSync(activity)
+            if (outcome is GmailSyncOutcome.Synced) {
+                outcome.payments.firstOrNull()?.let { EfectibankPaymentBus.emit(it) }
+            }
+        }
+    }
+    LaunchedEffect(pendingEfectibankPayment, uiState) {
+        val payment = pendingEfectibankPayment ?: return@LaunchedEffect
+        val snapshot = (uiState as? UiState.Success)?.data ?: return@LaunchedEffect
+        depositPreselectedGoalId = snapshot.goals.firstOrNull { !it.completed }?.id
+            ?: snapshot.goals.firstOrNull()?.id
+        depositPrefillAmount = payment.amountText
+        depositPrefillNote = payment.note
+        showDepositSheet = true
+        EfectibankPaymentBus.consume()
+    }
 
     if (currentTab != MotoTab.HOME) {
         BackHandler { currentTab = MotoTab.HOME }
@@ -500,15 +529,91 @@ fun MotoMetaApp(
                                         preselectedGoalId = depositPreselectedGoalId,
                                         currencyCode = snapshot.profile.currencyCode,
                                         isSaving = isSaving,
-                                        onDismiss = { showDepositSheet = false },
+                                        initialAmount = depositPrefillAmount,
+                                        initialNote = depositPrefillNote,
+                                        onDismiss = {
+                                            showDepositSheet = false
+                                            depositPrefillAmount = ""
+                                            depositPrefillNote = ""
+                                            activePendingPaymentId = null
+                                        },
                                         onCreateGoalRequested = {
                                             showDepositSheet = false
+                                            depositPrefillAmount = ""
+                                            depositPrefillNote = ""
+                                            activePendingPaymentId = null
                                             editingGoal = null
                                             showGoalEditor = true
                                         },
                                         onSave = { goalId, amount, yr, mo, day, note ->
+                                            val pendingIdToClear = activePendingPaymentId
                                             viewModel.addDeposit(goalId, amount, yr, mo, day, note) {
+                                                if (pendingIdToClear != null) {
+                                                    viewModel.dismissPendingPayment(pendingIdToClear)
+                                                }
                                                 showDepositSheet = false
+                                                depositPrefillAmount = ""
+                                                depositPrefillNote = ""
+                                                activePendingPaymentId = null
+                                            }
+                                        }
+                                    )
+                                }
+
+                                val nextCloudPayment = pendingPayments.firstOrNull()
+                                if (nextCloudPayment != null && !showDepositSheet) {
+                                    val amountLabel = if (nextCloudPayment.amount % 1.0 == 0.0) {
+                                        nextCloudPayment.amount.toLong().toString()
+                                    } else {
+                                        String.format(java.util.Locale.US, "%.2f", nextCloudPayment.amount)
+                                    }
+                                    androidx.compose.material3.AlertDialog(
+                                        onDismissRequest = { },
+                                        title = {
+                                            Text(
+                                                text = "Pago Efectibank detectado",
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        },
+                                        text = {
+                                            val detail = buildString {
+                                                append("Monto recibido: S/ $amountLabel")
+                                                if (nextCloudPayment.senderName.isNotBlank()) {
+                                                    append("\nDe: ${nextCloudPayment.senderName}")
+                                                }
+                                                if (nextCloudPayment.rawDate.isNotBlank()) {
+                                                    append("\nFecha: ${nextCloudPayment.rawDate}")
+                                                }
+                                            }
+                                            Text(detail)
+                                        },
+                                        confirmButton = {
+                                            androidx.compose.material3.Button(
+                                                onClick = {
+                                                    depositPreselectedGoalId = snapshot.goals.firstOrNull { !it.completed }?.id
+                                                        ?: snapshot.goals.firstOrNull()?.id
+                                                    depositPrefillAmount = amountLabel
+                                                    depositPrefillNote = nextCloudPayment.note.ifBlank {
+                                                        if (nextCloudPayment.senderName.isNotBlank()) {
+                                                            "Efectibank • ${nextCloudPayment.senderName}"
+                                                        } else {
+                                                            "Pago Efectibank"
+                                                        }
+                                                    }
+                                                    activePendingPaymentId = nextCloudPayment.id
+                                                    showDepositSheet = true
+                                                }
+                                            ) {
+                                                Text("Registrar ingreso")
+                                            }
+                                        },
+                                        dismissButton = {
+                                            androidx.compose.material3.TextButton(
+                                                onClick = {
+                                                    viewModel.dismissPendingPayment(nextCloudPayment.id)
+                                                }
+                                            ) {
+                                                Text("Ignorar")
                                             }
                                         }
                                     )
@@ -557,6 +662,7 @@ fun MotoMetaApp(
                                 if (showPaymentAccountsSheet) {
                                     PaymentAccountsSheet(
                                         accounts = paymentAccounts,
+                                        userId = currentUserId,
                                         defaultCurrencyCode = snapshot.profile.currencyCode,
                                         isSaving = isSaving,
                                         onDismiss = { showPaymentAccountsSheet = false },

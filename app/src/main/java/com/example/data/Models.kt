@@ -151,6 +151,7 @@ data class SavingsDeposit(
 enum class PaymentAccountType(val labelEs: String, val defaultLabel: String) {
     YAPE("Yape", "Yape"),
     PLIN("Plin", "Plin"),
+    EFECTIBANK("Efectibank", "Efectibank"),
     BANK("Banco", "Cuenta bancaria"),
     WALLET("Billetera", "Billetera digital"),
     OTHER("Otra", "Otra cuenta");
@@ -185,6 +186,22 @@ data class PaymentAccount(
 
     val updatedAtMillis: Long
         get() = updatedAt?.toDate()?.time ?: 0L
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PendingPayment(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val source: String = "EFECTIBANK",
+    val amount: Double = 0.0,
+    val senderName: String = "",
+    val note: String = "",
+    val rawDate: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
 }
 
 data class MonthlyPoint(
