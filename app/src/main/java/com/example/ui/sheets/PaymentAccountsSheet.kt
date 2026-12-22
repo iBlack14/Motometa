@@ -1,6 +1,7 @@
 package com.example.ui.sheets
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.annotation.DrawableRes
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -76,14 +77,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.data.CurrencyOption
 import com.example.data.PaymentAccount
 import com.example.data.PaymentAccountType
@@ -93,19 +97,22 @@ import kotlinx.coroutines.launch
 private data class AccountBrandStyle(
     val primary: Color,
     val secondary: Color,
-    val icon: ImageVector
+    val icon: ImageVector,
+    @param:DrawableRes val logoRes: Int? = null
 )
 
 private fun PaymentAccountType.brandStyle(): AccountBrandStyle = when (this) {
     PaymentAccountType.YAPE -> AccountBrandStyle(
         primary = Color(0xFF742284),
         secondary = Color(0xFFA855F7),
-        icon = Icons.Rounded.Smartphone
+        icon = Icons.Rounded.Smartphone,
+        logoRes = R.drawable.ic_brand_yape
     )
     PaymentAccountType.PLIN -> AccountBrandStyle(
         primary = Color(0xFF0097A7),
         secondary = Color(0xFF22D3EE),
-        icon = Icons.Rounded.QrCode2
+        icon = Icons.Rounded.QrCode2,
+        logoRes = R.drawable.ic_brand_plin
     )
     PaymentAccountType.BANK -> AccountBrandStyle(
         primary = Color(0xFF0D47A1),
@@ -122,6 +129,33 @@ private fun PaymentAccountType.brandStyle(): AccountBrandStyle = when (this) {
         secondary = Color(0xFF64748B),
         icon = Icons.Rounded.CreditCard
     )
+}
+
+@Composable
+private fun AccountBrandMark(
+    style: AccountBrandStyle,
+    iconSize: Dp,
+    logoSize: Dp,
+    fallbackTint: Color,
+    modifier: Modifier = Modifier
+) {
+    if (style.logoRes != null) {
+        Image(
+            painter = painterResource(id = style.logoRes),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier
+                .size(logoSize)
+                .background(style.primary.copy(alpha = 0.9f))
+        )
+    } else {
+        Icon(
+            imageVector = style.icon,
+            contentDescription = null,
+            tint = fallbackTint,
+            modifier = modifier.size(iconSize)
+        )
+    }
 }
 
 @Composable
@@ -444,16 +478,16 @@ private fun PaymentAccountCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color.White.copy(alpha = 0.2f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = style.icon,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
+                        AccountBrandMark(
+                            style = style,
+                            iconSize = 19.dp,
+                            logoSize = 36.dp,
+                            fallbackTint = Color.White
                         )
                     }
 
@@ -785,12 +819,20 @@ private fun QrPreviewDialog(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = style.icon,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AccountBrandMark(
+                                    style = style,
+                                    iconSize = 19.dp,
+                                    logoSize = 30.dp,
+                                    fallbackTint = Color.White
+                                )
+                            }
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -1036,11 +1078,12 @@ private fun PaymentAccountEditorSheet(
                             }
                         },
                         leadingIcon = {
-                            Icon(
-                                imageVector = typeStyle.icon,
-                                contentDescription = null,
-                                tint = if (selected) Color.White else typeStyle.primary,
-                                modifier = Modifier.size(18.dp)
+                            AccountBrandMark(
+                                style = typeStyle,
+                                iconSize = 18.dp,
+                                logoSize = 20.dp,
+                                fallbackTint = if (selected) Color.White else typeStyle.primary,
+                                modifier = Modifier.clip(RoundedCornerShape(5.dp))
                             )
                         },
                         label = {
