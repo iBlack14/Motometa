@@ -303,7 +303,7 @@ class MotoMetaRepository(
                 mapOf(
                     "userId" to uid,
                     "title" to safeName,
-                    "category" to GoalCategory.MOTO.name,
+                    "category" to LegacyCategory.MOTO,
                     "targetAmount" to moto.targetPrice,
                     "savedAmount" to 0.0,
                     "targetDate" to "",
@@ -334,7 +334,7 @@ class MotoMetaRepository(
                     mapOf(
                         "userId" to uid,
                         "title" to motoName.take(60),
-                        "category" to GoalCategory.MOTO.name,
+                        "category" to LegacyCategory.MOTO,
                         "targetAmount" to targetPrice,
                         "savedAmount" to 0.0,
                         "targetDate" to "",
@@ -349,10 +349,11 @@ class MotoMetaRepository(
 
     suspend fun createGoal(
         title: String,
-        category: GoalCategory,
         targetAmount: Double,
         targetDate: String,
-        notes: String
+        notes: String,
+        currencyCode: String,
+        currencySymbol: String
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/goals"
         return try {
@@ -371,7 +372,9 @@ class MotoMetaRepository(
             val payload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "title" to cleanTitle,
-                "category" to category.name,
+                "category" to LegacyCategory.DEFAULT,
+                "currencyCode" to cleanCurrencyCode(currencyCode),
+                "currencySymbol" to cleanCurrencySymbol(currencyCode, currencySymbol),
                 "targetAmount" to targetAmount,
                 "savedAmount" to 0.0,
                 "targetDate" to cleanDate,
@@ -392,10 +395,11 @@ class MotoMetaRepository(
     suspend fun updateGoal(
         goalId: String,
         title: String,
-        category: GoalCategory,
         targetAmount: Double,
         targetDate: String,
-        notes: String
+        notes: String,
+        currencyCode: String,
+        currencySymbol: String
     ): Result<Unit> = runMutation(
         operationType = OperationType.UPDATE,
         pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/goals/$goalId" }
@@ -413,7 +417,8 @@ class MotoMetaRepository(
         goalsCol(uid).document(goalId).update(
             mapOf(
                 "title" to cleanTitle,
-                "category" to category.name,
+                "currencyCode" to cleanCurrencyCode(currencyCode),
+                "currencySymbol" to cleanCurrencySymbol(currencyCode, currencySymbol),
                 "targetAmount" to targetAmount,
                 "targetDate" to cleanDate,
                 "notes" to cleanNotes,
@@ -446,7 +451,9 @@ class MotoMetaRepository(
         month: Int,
         day: Int,
         note: String
-    ): Result<Unit> = runMutation(
+    ): Result<String> {
+        var createdId = ""
+        return runMutation(
         operationType = OperationType.CREATE,
         pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/deposits" }
     ) {
@@ -468,7 +475,7 @@ class MotoMetaRepository(
             }
             val currentSaved = (goalSnap.get("savedAmount") as? Number)?.toDouble() ?: 0.0
             val goalTitle = goalSnap.getString("title")?.take(60)?.ifBlank { "Meta" } ?: "Meta"
-            val goalCategory = GoalCategory.fromRaw(goalSnap.getString("category").orEmpty()).name
+            val goalCategory = LegacyCategory.sanitize(goalSnap.getString("category"))
             val updatedSaved = (currentSaved + amount).coerceAtMost(MAX_AMOUNT)
 
             transaction.update(
@@ -495,6 +502,8 @@ class MotoMetaRepository(
                 )
             )
         }.await()
+        createdId = depositRef.id
+    }.map { createdId }
     }
 
     suspend fun deleteDeposit(deposit: SavingsDeposit): Result<Unit> = runMutation(
@@ -627,6 +636,12 @@ class MotoMetaRepository(
             handleFirestoreError(exceptionToLog, operationType, path)
         }
     }
+
+    private fun cleanCurrencyCode(code: String): String =
+        if (code == CUSTOM_CURRENCY_CODE) CUSTOM_CURRENCY_CODE else CurrencyOption.fromCode(code).code
+
+    private fun cleanCurrencySymbol(code: String, symbol: String): String =
+        if (code == CUSTOM_CURRENCY_CODE) symbol.trim().take(MAX_CUSTOM_SYMBOL_LENGTH) else ""
 
     private suspend fun runMutation(
         operationType: OperationType,

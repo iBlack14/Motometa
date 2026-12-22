@@ -1,10 +1,14 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.CategoryBreakdown
 import com.example.data.CurrencyOption
-import com.example.data.GoalCategory
+import com.example.data.CurrencyTotal
+import com.example.data.Money
+import com.example.data.money
+import com.example.data.totalsByCurrency
+import java.io.File
 import com.example.data.MonthlyPoint
 import com.example.data.MotoMetaRepository
 import com.example.data.Motorcycle
@@ -14,6 +18,11 @@ import com.example.data.PendingPayment
 import com.example.data.SavingsDeposit
 import com.example.data.SavingsGoal
 import com.example.data.UiState
+import com.example.data.GoalPhotoChange
+import com.example.data.PhotoStorage
+import com.example.data.SavingsEstimate
+import com.example.data.computeSavingsEstimate
+import com.example.ui.components.GoalPhotoRevision
 import com.example.data.UserProfile
 import com.example.data.estimateMonthsRemaining
 import com.example.data.friendlyFirestoreMessage
@@ -36,6 +45,7 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 
 data class MotoMetaDashboardSnapshot(
+    val userId: String,
     val profile: UserProfile,
     val motorcycle: Motorcycle?,
     val goals: List<SavingsGoal>,
@@ -49,17 +59,29 @@ data class MotoMetaDashboardSnapshot(
     val primaryTargetPrice: Double,
     val thisMonthSaved: Double,
     val monthlySeries: List<MonthlyPoint>,
-    val categoryBreakdowns: List<CategoryBreakdown>,
     val averageMonthlyPace: Double,
     val estimatedMonthsLeft: Int?,
     val activeMonthsCount: Int,
     val recentDeposits: List<SavingsDeposit>,
-    val selectedMonthDeposits: List<SavingsDeposit>
-)
+    val selectedMonthDeposits: List<SavingsDeposit>,
+    /** Home: total saved across all goals. */
+    val homeSaved: Double = 0.0,
+    /** Home: total target across all goals. */
+    val homeTarget: Double = 0.0,
+    /** Home: estimate based only on real deposits. */
+    val homeEstimate: SavingsEstimate = SavingsEstimate.NoDeposits,
+    /** One total per currency across all goals (never mixed). */
+    val goalTotals: List<CurrencyTotal> = emptyList()
+) {
+    /** Totals of goals in a currency other than the profile's (shown apart, never added). */
+    val otherCurrencyTotals: List<CurrencyTotal>
+        get() = goalTotals.filter { it.money != Money.of(profile.currencyCode) }
+}
 
 class MotoMetaViewModel(
     private val repository: MotoMetaRepository,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val calendar = Calendar.getInstance()
@@ -164,20 +186,31 @@ class MotoMetaViewModel(
                     .thenByDescending { it.createdAtMillis }
             )
 
-        val totalSaved = goals.sumOf { it.savedAmount }
-        val totalGoalsTarget = goals.sumOf { it.targetAmount }
+        // Amounts in different currencies are never added together: every total below uses only
+        // the goals (and their deposits) in the profile's currency. Other currencies are listed apart.
+        val primaryMoney = Money.of(profile.currencyCode)
+        val primaryGoals = goals.filter { it.money(profile.currencyCode) == primaryMoney }
+        val goalById = goals.associateBy { it.id }
+        val primaryDeposits = deposits.filter { dep ->
+            val goal = goalById[dep.goalId]
+            goal == null || goal.money(profile.currencyCode) == primaryMoney
+        }
+        val goalTotals = totalsByCurrency(goals, profile.currencyCode)
+
+        val totalSaved = primaryGoals.sumOf { it.savedAmount }
+        val totalGoalsTarget = primaryGoals.sumOf { it.targetAmount }
         val primaryTargetPrice = when {
             moto != null && moto.targetPrice > 0.0 -> maxOf(moto.targetPrice, totalGoalsTarget)
             totalGoalsTarget > 0.0 -> totalGoalsTarget
             else -> 0.0
         }
 
-        val thisMonthSaved = deposits
+        val thisMonthSaved = primaryDeposits
             .filter { it.year.toInt() == currentYear && it.month.toInt() == currentMonth }
             .sumOf { it.amount }
 
-        val yearDeposits = deposits.filter { it.year.toInt() == selYear }
-        val carryOverPriorYears = deposits
+        val yearDeposits = primaryDeposits.filter { it.year.toInt() == selYear }
+        val carryOverPriorYears = primaryDeposits
             .filter { it.year.toInt() < selYear }
             .sumOf { it.amount }
         var runningTotal = carryOverPriorYears
@@ -195,7 +228,7 @@ class MotoMetaViewModel(
             )
         }
 
-        val activeMonthTotals = deposits
+        val activeMonthTotals = primaryDeposits
             .groupBy { it.year.toInt() to it.month.toInt() }
             .values
             .map { list -> list.sumOf { it.amount } }
@@ -210,21 +243,20 @@ class MotoMetaViewModel(
             estimateMonthsRemaining(remaining, averagePace)
         } else null
 
-        val categoryBreakdowns = goals
-            .groupBy { it.categoryEnum }
-            .map { (cat, list) ->
-                val catSaved = list.sumOf { it.savedAmount }
-                val catTarget = list.sumOf { it.targetAmount }
-                val share = if (totalSaved > 0.0) (catSaved / totalSaved).toFloat().coerceIn(0f, 1f) else 0f
-                CategoryBreakdown(cat, catSaved, catTarget, share)
-            }
-            .sortedByDescending { it.target }
-
         val selectedMonthDeposits = deposits
             .filter { it.year.toInt() == selYear && it.month.toInt() == selMonth }
 
+        val homeEstimate = computeSavingsEstimate(
+            deposits = primaryDeposits,
+            totalTarget = totalGoalsTarget,
+            totalSaved = totalSaved,
+            currentYear = currentYear,
+            currentMonth = currentMonth
+        )
+
         UiState.Success(
             MotoMetaDashboardSnapshot(
+                userId = currentUserId,
                 profile = profile,
                 motorcycle = moto,
                 goals = goals,
@@ -238,12 +270,15 @@ class MotoMetaViewModel(
                 primaryTargetPrice = primaryTargetPrice,
                 thisMonthSaved = thisMonthSaved,
                 monthlySeries = monthlySeries,
-                categoryBreakdowns = categoryBreakdowns,
                 averageMonthlyPace = averagePace,
                 estimatedMonthsLeft = estMonths,
                 activeMonthsCount = activeMonthsCount,
                 recentDeposits = deposits.take(4),
-                selectedMonthDeposits = selectedMonthDeposits
+                selectedMonthDeposits = selectedMonthDeposits,
+                homeSaved = totalSaved,
+                homeTarget = totalGoalsTarget,
+                homeEstimate = homeEstimate,
+                goalTotals = goalTotals
             )
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
@@ -308,19 +343,18 @@ class MotoMetaViewModel(
 
     fun createGoal(
         title: String,
-        category: GoalCategory,
         targetAmount: Double,
         targetDate: String,
         notes: String,
-        currencyCode: String? = null,
+        currencyCode: String,
+        currencySymbol: String,
+        photoChange: GoalPhotoChange = GoalPhotoChange.Keep,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.createGoal(title, category, targetAmount, targetDate, notes)
-            if (result.isSuccess && !currencyCode.isNullOrBlank()) {
-                repository.updateUserCurrency(currencyCode)
-            }
+            val result = repository.createGoal(title, targetAmount, targetDate, notes, currencyCode, currencySymbol)
+            result.getOrNull()?.let { newId -> applyGoalPhotoChange(newId, photoChange) }
             _isSaving.value = false
             result.onSuccess {
                 _messages.tryEmit("Meta creada")
@@ -334,19 +368,17 @@ class MotoMetaViewModel(
     fun updateGoal(
         goalId: String,
         title: String,
-        category: GoalCategory,
         targetAmount: Double,
         targetDate: String,
         notes: String,
-        currencyCode: String? = null,
+        currencyCode: String,
+        currencySymbol: String,
+        photoChange: GoalPhotoChange = GoalPhotoChange.Keep,
         onSuccess: () -> Unit = {}
     ) {
         runMutation("Meta actualizada") {
-            val goalResult = repository.updateGoal(goalId, title, category, targetAmount, targetDate, notes)
-            if (goalResult.isSuccess && !currencyCode.isNullOrBlank()) {
-                val currResult = repository.updateUserCurrency(currencyCode)
-                if (currResult.isFailure) return@runMutation currResult
-            }
+            val goalResult = repository.updateGoal(goalId, title, targetAmount, targetDate, notes, currencyCode, currencySymbol)
+            if (goalResult.isSuccess) applyGoalPhotoChange(goalId, photoChange)
             goalResult.also { if (it.isSuccess) onSuccess() }
         }
     }
@@ -354,7 +386,10 @@ class MotoMetaViewModel(
     fun deleteGoal(goalId: String, onSuccess: () -> Unit = {}) {
         runMutation("Meta eliminada") {
             repository.deleteGoalAndDeposits(goalId).also {
-                if (it.isSuccess) onSuccess()
+                if (it.isSuccess) {
+                    applyGoalPhotoChange(goalId, GoalPhotoChange.Remove)
+                    onSuccess()
+                }
             }
         }
     }
@@ -375,8 +410,57 @@ class MotoMetaViewModel(
                     _selectedMonth.value = month
                     onSuccess()
                 }
-            }
+            }.map { }
         }
+    }
+
+    /**
+     * One-tap deposit from Home. Reports the new deposit id so the UI can offer "Deshacer".
+     * Ignored while another save is running, to avoid double taps creating duplicates.
+     */
+    fun quickDeposit(goalId: String, amount: Double, onAdded: (depositId: String) -> Unit) {
+        if (_isSaving.value) return
+        val now = Calendar.getInstance()
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.addDeposit(
+                goalId = goalId,
+                amount = amount,
+                year = now.get(Calendar.YEAR),
+                month = now.get(Calendar.MONTH) + 1,
+                day = now.get(Calendar.DAY_OF_MONTH),
+                note = "Aporte rápido"
+            )
+            _isSaving.value = false
+            result.onSuccess { id -> onAdded(id) }
+                .onFailure { err -> _messages.tryEmit(err.message ?: "No se pudo registrar el aporte.") }
+        }
+    }
+
+    /** Reverts a quick deposit (removes it and subtracts it from its goal). */
+    fun undoQuickDeposit(depositId: String, goalId: String, amount: Double) {
+        runMutation("Aporte deshecho") {
+            repository.deleteDeposit(SavingsDeposit(id = depositId, goalId = goalId, amount = amount))
+        }
+    }
+
+    /** Sets a goal's photo straight from the Goals list ("Agregar foto"), without opening the form. */
+    fun setGoalPhoto(goalId: String, draft: File) {
+        viewModelScope.launch {
+            applyGoalPhotoChange(goalId, GoalPhotoChange.Replace(draft))
+            _messages.tryEmit("Foto guardada")
+        }
+    }
+
+    private suspend fun applyGoalPhotoChange(goalId: String, change: GoalPhotoChange) {
+        val ctx = appContext ?: return
+        when (change) {
+            GoalPhotoChange.Keep -> return
+            GoalPhotoChange.Remove -> PhotoStorage.deleteGoalPhoto(ctx, goalId)
+            is GoalPhotoChange.Replace -> PhotoStorage.commitGoalPhoto(ctx, goalId, change.draft)
+                .onFailure { _messages.tryEmit("La meta se guardó, pero no se pudo guardar la foto.") }
+        }
+        GoalPhotoRevision.bump()
     }
 
     fun deleteDeposit(deposit: SavingsDeposit) {

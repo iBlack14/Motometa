@@ -1,15 +1,16 @@
 package com.example.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -44,10 +45,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -63,10 +62,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.formatCurrency
 import kotlinx.coroutines.delay
 
 data class FloatingDockItem(
@@ -126,50 +123,6 @@ fun StaggeredReveal(
     }
 }
 
-/**
- * Subtle breathing status dot for active targets and completed milestones.
- */
-@Composable
-fun LivePulseDot(
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    val transition = rememberInfiniteTransition(label = "pulse_dot")
-    val pulseScale by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulse_scale"
-    )
-    val pulseAlpha by transition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulse_alpha"
-    )
-
-    Box(modifier = modifier.size(12.dp), contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .scale(pulseScale)
-                .clip(CircleShape)
-                .background(color.copy(alpha = pulseAlpha))
-        )
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-    }
-}
 
 /**
  * Subtle atmospheric radial glow backdrop behind the dark obsidian cockpit.
@@ -202,37 +155,6 @@ fun Modifier.ambientCockpitGlow(): Modifier = composed {
     }
 }
 
-/**
- * Animated odometer-style currency readout that smoothly rolls between values.
- */
-@Composable
-fun AnimatedCurrencyText(
-    amount: Double,
-    currencyCode: String,
-    style: TextStyle,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    val targetHasDecimals = kotlin.math.abs(amount - kotlin.math.round(amount)) >= 0.005
-    val animatedVal by animateFloatAsState(
-        targetValue = amount.toFloat(),
-        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-        label = "odometer_currency"
-    )
-    val displayAmount = if (kotlin.math.abs(animatedVal.toDouble() - amount) < 0.01) {
-        amount
-    } else if (targetHasDecimals) {
-        animatedVal.toDouble()
-    } else {
-        kotlin.math.round(animatedVal.toDouble())
-    }
-    Text(
-        text = formatCurrency(displayAmount, currencyCode, showDecimals = targetHasDecimals),
-        style = style.copy(fontFeatureSettings = "tnum"),
-        color = color,
-        modifier = modifier
-    )
-}
 
 /**
  * Signature floating glass-dark motorsport navigation dock with a sliding pill indicator
@@ -245,13 +167,15 @@ fun FloatingNavDock(
     onSelect: (Int) -> Unit,
     onQuickAction: () -> Unit,
     quickActionContentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    quickActionLabel: String = "Ahorrar",
+    backgroundColor: Color = MaterialTheme.colorScheme.background
 ) {
     val haptics = LocalHapticFeedback.current
     val primary = MaterialTheme.colorScheme.primary
     val quickInteraction = remember { MutableInteractionSource() }
 
-    val bg = MaterialTheme.colorScheme.background
+    val bg = backgroundColor
 
     Box(
         modifier = modifier
@@ -377,30 +301,27 @@ fun FloatingNavDock(
                                     .testTag(item.testTag),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
+                                // Icon + always-visible label for every tab
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
                                     modifier = Modifier.scale(itemScale)
                                 ) {
                                     Icon(
                                         imageVector = if (selected) item.activeIcon else item.inactiveIcon,
-                                        contentDescription = item.label,
+                                        contentDescription = null,
                                         tint = iconTint,
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    AnimatedVisibility(visible = selected) {
-                                        Row {
-                                            Spacer(Modifier.width(5.dp))
-                                            Text(
-                                                text = item.label,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = item.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = iconTint,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }
@@ -408,14 +329,14 @@ fun FloatingNavDock(
                 }
             }
 
-            // Dedicated Floating Quick-Action "+" Button
+            // Single "+ Ahorrar" quick action
             Surface(
                 shape = CircleShape,
                 color = primary,
                 shadowElevation = 16.dp,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                 modifier = Modifier
-                    .size(60.dp)
+                    .height(64.dp)
                     .pressScale(quickInteraction, 0.9f)
                     .shadow(
                         elevation = 12.dp,
@@ -434,12 +355,26 @@ fun FloatingNavDock(
                     }
                     .testTag("floating_quick_action_button")
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = quickActionContentDescription }
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = quickActionContentDescription,
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = quickActionLabel,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

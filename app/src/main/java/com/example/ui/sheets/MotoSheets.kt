@@ -1,11 +1,11 @@
 package com.example.ui.sheets
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,28 +27,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Celebration
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Savings
-import androidx.compose.material.icons.rounded.Sell
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -60,11 +50,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,17 +72,20 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.CurrencyOption
-import com.example.data.GoalCategory
+import com.example.data.Money
+import com.example.data.formatMoney
+import com.example.data.formatPercentOneDecimal
+import com.example.data.money
+import com.example.ui.theme.HomeProgressOrange
 import com.example.data.Motorcycle
 import com.example.data.PhotoStorage
 import com.example.data.SavingsDeposit
 import com.example.data.SavingsGoal
-import com.example.data.UserProfile
-import com.example.data.formatCurrency
 import com.example.data.formatEditableAmount
 import com.example.ui.components.DepositRow
-import com.example.ui.components.accentColor
-import com.example.ui.components.icon
+import com.example.ui.components.AddPhotoPlaceholder
+import com.example.ui.components.GoalPhotoImage
+import com.example.ui.components.rememberGoalPhoto
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Calendar
@@ -129,17 +120,13 @@ fun MotorcycleEditorSheet(
     val maxYear = remember { Calendar.getInstance().get(Calendar.YEAR) + 2 }
 
     var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
-    var brand by remember(existing) { mutableStateOf(existing?.brand ?: "") }
-    var model by remember(existing) { mutableStateOf(existing?.model ?: "") }
     var yearText by remember(existing) {
         mutableStateOf((existing?.year ?: Calendar.getInstance().get(Calendar.YEAR).toLong()).toString())
     }
-    var ccText by remember(existing) { mutableStateOf(existing?.engineCc?.takeIf { it > 0 }?.toString() ?: "") }
     var priceText by remember(existing) {
         mutableStateOf(existing?.targetPrice?.let { formatEditableAmount(it) } ?: "")
     }
     var selectedCurrency by remember(currencyCode) { mutableStateOf(CurrencyOption.fromCode(currencyCode).code) }
-    var colorText by remember(existing) { mutableStateOf(existing?.color ?: "") }
     var notesText by remember(existing) { mutableStateOf(existing?.notes ?: "") }
     var previewUri by remember { mutableStateOf<Uri?>(null) }
     var pendingThumbBase64 by remember { mutableStateOf<String?>(null) }
@@ -154,17 +141,13 @@ fun MotorcycleEditorSheet(
     val hasRealPhoto = previewUri != null || localPhotoFile.exists() || remoteThumbBitmap != null
 
     val parsedYear = yearText.toLongOrNull()
-    val parsedCc = ccText.toLongOrNull() ?: 0L
     val parsedPrice = priceText.toDoubleOrNull() ?: 0.0
     val nameError = if (showErrors && name.isBlank()) "Ponle un nombre a tu moto" else null
-    val brandError = if (showErrors && brand.isBlank()) "Requerido" else null
-    val modelError = if (showErrors && model.isBlank()) "Requerido" else null
     val yearError = if (showErrors && (parsedYear == null || parsedYear !in 1950L..maxYear.toLong())) {
         "1950 – $maxYear"
     } else null
-    val ccError = if (showErrors && parsedCc !in 0L..3500L) "0 – 3500 cc" else null
     val priceError = if (showErrors && parsedPrice <= 0.0) "Ingresa el precio de la moto" else null
-    val hasErrors = listOf(nameError, brandError, modelError, yearError, ccError, priceError).any { it != null }
+    val hasErrors = listOf(nameError, yearError, priceError).any { it != null }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -206,13 +189,18 @@ fun MotorcycleEditorSheet(
                 enabled = !processingPhoto,
                 onClick = {
                     showErrors = true
-                    val valid = name.isNotBlank() && brand.isNotBlank() && model.isNotBlank() &&
+                    val valid = name.isNotBlank() &&
                         parsedYear != null && parsedYear in 1950L..maxYear.toLong() &&
-                        parsedCc in 0L..3500L && parsedPrice > 0.0
+                        parsedPrice > 0.0
                     if (valid) {
+                        val cleanName = name.trim()
+                        val fallbackBrand = existing?.brand?.takeIf { it.isNotBlank() } ?: "Moto"
+                        val fallbackModel = existing?.model?.takeIf { it.isNotBlank() } ?: cleanName.take(50)
+                        val fallbackCc = existing?.engineCc ?: 0L
+                        val fallbackColor = existing?.color.orEmpty()
                         onSave(
-                            name.trim(), brand.trim(), model.trim(), parsedYear, parsedCc,
-                            parsedPrice, colorText.trim(), notesText.trim(), pendingThumbBase64,
+                            cleanName, fallbackBrand, fallbackModel, parsedYear, fallbackCc,
+                            parsedPrice, fallbackColor, notesText.trim(), pendingThumbBase64,
                             selectedCurrency
                         )
                     }
@@ -321,60 +309,13 @@ fun MotorcycleEditorSheet(
                 capitalization = KeyboardCapitalization.Words,
                 modifier = Modifier.testTag("moto_name_input")
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MotoTextField(
-                    value = brand,
-                    onValueChange = { brand = it },
-                    label = "Marca",
-                    placeholder = "Yamaha",
-                    maxLength = 40,
-                    errorText = brandError,
-                    capitalization = KeyboardCapitalization.Words,
-                    modifier = Modifier.weight(1f)
-                )
-                MotoTextField(
-                    value = model,
-                    onValueChange = { model = it },
-                    label = "Modelo",
-                    placeholder = "MT-07",
-                    maxLength = 50,
-                    errorText = modelError,
-                    capitalization = KeyboardCapitalization.Characters,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        FormSection(title = "Ficha técnica") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MotoTextField(
-                    value = yearText,
-                    onValueChange = { yearText = it.filter(Char::isDigit).take(4) },
-                    label = "Año",
-                    leadingIcon = Icons.Rounded.CalendarMonth,
-                    keyboardType = KeyboardType.Number,
-                    errorText = yearError,
-                    modifier = Modifier.weight(1f)
-                )
-                MotoTextField(
-                    value = ccText,
-                    onValueChange = { ccText = it.filter(Char::isDigit).take(4) },
-                    label = "Cilindrada",
-                    placeholder = "cc",
-                    leadingIcon = Icons.Rounded.Speed,
-                    keyboardType = KeyboardType.Number,
-                    errorText = ccError,
-                    modifier = Modifier.weight(1f)
-                )
-            }
             MotoTextField(
-                value = colorText,
-                onValueChange = { colorText = it },
-                label = "Color",
-                placeholder = "Ej. Azul ícono",
-                leadingIcon = Icons.Rounded.Palette,
-                maxLength = 40,
-                capitalization = KeyboardCapitalization.Words
+                value = yearText,
+                onValueChange = { yearText = it.filter(Char::isDigit).take(4) },
+                label = "Año",
+                leadingIcon = Icons.Rounded.CalendarMonth,
+                keyboardType = KeyboardType.Number,
+                errorText = yearError
             )
         }
 
@@ -407,203 +348,6 @@ fun MotorcycleEditorSheet(
 }
 
 // ===========================================================================
-// Goal editor
-// ===========================================================================
-
-private fun titleSuggestions(category: GoalCategory): List<String> = when (category) {
-    GoalCategory.MOTO -> listOf("Inicial de la moto", "Moto nueva", "Cambio de moto")
-    GoalCategory.GEAR -> listOf("Casco integral", "Chaqueta", "Guantes", "Botas")
-    GoalCategory.ACCESSORIES -> listOf("Maletero", "Soporte celular", "Intercomunicador")
-    GoalCategory.EXHAUST -> listOf("Escape deportivo", "Filtro de aire", "Luces LED")
-    GoalCategory.MAINTENANCE -> listOf("Llantas nuevas", "Kit de arrastre", "Servicio general")
-    GoalCategory.INSURANCE -> listOf("SOAT", "Seguro anual", "Brevete")
-    GoalCategory.OTHER -> listOf("Viaje en moto", "Fondo de emergencia")
-}
-
-@Composable
-fun GoalEditorSheet(
-    existing: SavingsGoal?,
-    currencyCode: String = CurrencyOption.PEN.code,
-    isSaving: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (
-        title: String,
-        category: GoalCategory,
-        target: Double,
-        date: String,
-        notes: String,
-        currencyCode: String
-    ) -> Unit,
-    onDelete: (() -> Unit)? = null
-) {
-    var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
-    var category by remember(existing) { mutableStateOf(existing?.categoryEnum ?: GoalCategory.MOTO) }
-    var selectedCurrency by remember(currencyCode) { mutableStateOf(CurrencyOption.fromCode(currencyCode).code) }
-    var targetText by remember(existing) {
-        mutableStateOf(existing?.targetAmount?.let { formatEditableAmount(it) } ?: "")
-    }
-    var dateText by remember(existing) { mutableStateOf(existing?.targetDate ?: "") }
-    var notesText by remember(existing) { mutableStateOf(existing?.notes ?: "") }
-    var showErrors by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-
-    val accent = category.accentColor()
-    val parsedTarget = targetText.toDoubleOrNull() ?: 0.0
-    val titleError = if (showErrors && title.isBlank()) "Dale un nombre a tu meta" else null
-    val targetError = if (showErrors && parsedTarget <= 0.0) "Ingresa un monto mayor a 0" else null
-
-    // Live savings plan preview
-    val alreadySaved = existing?.savedAmount ?: 0.0
-    val remaining = (parsedTarget - alreadySaved).coerceAtLeast(0.0)
-    val monthsLeft = monthsUntil(dateText)
-    val planText: String? = when {
-        parsedTarget <= 0.0 -> null
-        remaining <= 0.0 -> "Ya tienes ahorrado el monto completo de esta meta."
-        monthsLeft != null -> {
-            val perMonth = ceil(remaining / monthsLeft)
-            "Ahorra ~${formatCurrency(perMonth, selectedCurrency)} al mes durante " +
-                "$monthsLeft ${if (monthsLeft == 1) "mes" else "meses"} para llegar a tiempo."
-        }
-        else -> "Agrega una fecha objetivo y te diremos cuánto ahorrar cada mes."
-    }
-
-    MotoFormSheet(
-        onDismiss = onDismiss,
-        header = {
-            SheetHeader(
-                icon = category.icon(),
-                title = if (existing == null) "Nueva meta" else "Editar meta",
-                subtitle = if (existing == null) "Define qué quieres lograr y cuánto necesitas" else existing.title,
-                accent = accent,
-                onClose = onDismiss
-            )
-        },
-        bottomBar = {
-            FormError(if (showErrors && (titleError != null || targetError != null)) "Completa los campos marcados." else null)
-            SheetPrimaryButton(
-                text = if (existing == null) "Crear meta" else "Guardar cambios",
-                icon = if (existing == null) Icons.Rounded.Flag else Icons.Rounded.CheckCircle,
-                loading = isSaving,
-                containerColor = MaterialTheme.colorScheme.primary,
-                onClick = {
-                    showErrors = true
-                    if (title.isNotBlank() && parsedTarget > 0.0) {
-                        onSave(title.trim(), category, parsedTarget, dateText.trim(), notesText.trim(), selectedCurrency)
-                    }
-                },
-                modifier = Modifier.testTag("save_goal_button")
-            )
-            if (existing != null && onDelete != null) {
-                TextButton(
-                    onClick = { confirmDelete = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text("Eliminar meta")
-                }
-            }
-        }
-    ) {
-        FormSection(title = "Categoría") {
-            CategoryGrid(selected = category, onSelect = { category = it })
-        }
-
-        FormSection(title = "¿Qué quieres lograr?") {
-            MotoTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = "Nombre de la meta",
-                placeholder = titleSuggestions(category).first(),
-                leadingIcon = Icons.Rounded.Flag,
-                maxLength = 60,
-                errorText = titleError,
-                modifier = Modifier.testTag("goal_title_input")
-            )
-            AnimatedVisibility(visible = existing == null && title.isBlank()) {
-                QuickPickRow(options = titleSuggestions(category).map { s -> s to { title = s } })
-            }
-        }
-
-        FormSection(title = "Monto objetivo") {
-            CurrencySelector(selectedCode = selectedCurrency, onSelect = { selectedCurrency = it })
-            AmountInput(
-                value = targetText,
-                onValueChange = { targetText = it },
-                currencyCode = selectedCurrency,
-                label = "¿Cuánto necesitas?",
-                accent = accent,
-                errorText = targetError,
-                supportingText = if (existing != null && alreadySaved > 0) {
-                    "Ya llevas ${formatCurrency(alreadySaved, selectedCurrency)} ahorrado"
-                } else null,
-                modifier = Modifier.testTag("goal_target_input")
-            )
-        }
-
-        FormSection(title = "Fecha objetivo", hint = "Opcional · te ayuda a planificar") {
-            DateField(
-                isoValue = dateText,
-                onValueChange = { dateText = it },
-                label = "¿Para cuándo?",
-                placeholder = "Sin fecha límite",
-                futureOnly = true,
-                leadingIcon = Icons.Rounded.EventAvailable
-            )
-            val presets = listOf(3 to "3 meses", 6 to "6 meses", 12 to "1 año", 24 to "2 años")
-            val presetDates = remember { presets.map { isoDatePlusMonths(it.first) } }
-            QuickPickRow(
-                options = presets.mapIndexed { i, (_, label) -> label to { dateText = presetDates[i] } },
-                selectedIndex = presetDates.indexOf(dateText).takeIf { it >= 0 }
-            )
-        }
-
-        if (planText != null) {
-            InfoHint(
-                icon = Icons.Rounded.Insights,
-                title = "Tu plan",
-                text = planText,
-                accent = accent,
-                modifier = Modifier.animateContentSize()
-            )
-        }
-
-        FormSection(title = "Notas", hint = "Opcional") {
-            MotoTextField(
-                value = notesText,
-                onValueChange = { notesText = it },
-                label = "Detalles",
-                placeholder = "Modelo, tienda, link…",
-                leadingIcon = Icons.Rounded.EditNote,
-                singleLine = false,
-                minLines = 2,
-                maxLength = 240
-            )
-        }
-    }
-
-    if (confirmDelete && onDelete != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("¿Eliminar esta meta?") },
-            text = { Text("Se borrarán la meta \"${existing?.title}\" y todos sus aportes. Esta acción no se puede deshacer.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        onDelete()
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) { Text("Eliminar") }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } }
-        )
-    }
-}
-
-// ===========================================================================
 // Deposit sheet
 // ===========================================================================
 
@@ -613,19 +357,17 @@ fun DepositSheet(
     preselectedGoalId: String?,
     currencyCode: String,
     isSaving: Boolean,
+    userId: String = "",
+    motorcycle: Motorcycle? = null,
     initialAmount: String = "",
     initialNote: String = "",
     onDismiss: () -> Unit,
     onCreateGoalRequested: () -> Unit,
     onSave: (goalId: String, amount: Double, year: Int, month: Int, day: Int, note: String) -> Unit
 ) {
-    var selectedGoalId by remember(preselectedGoalId, goals) {
-        mutableStateOf(
-            preselectedGoalId
-                ?: goals.firstOrNull { !it.completed }?.id
-                ?: goals.firstOrNull()?.id
-                ?: ""
-        )
+    // With no goal given ("+ Ahorrar"), the user picks one; a single goal is chosen for them.
+    var selectedGoalId by remember(preselectedGoalId) {
+        mutableStateOf(preselectedGoalId ?: goals.singleOrNull()?.id ?: "")
     }
     var amountText by remember(initialAmount) { mutableStateOf(initialAmount) }
     var dateIso by remember { mutableStateOf(utcMillisToIsoDate(todayUtcMillis())) }
@@ -633,7 +375,9 @@ fun DepositSheet(
     var showErrors by remember { mutableStateOf(false) }
 
     val selectedGoal = goals.firstOrNull { it.id == selectedGoalId }
-    val accent = selectedGoal?.categoryEnum?.accentColor() ?: MaterialTheme.colorScheme.primary
+    val accent = MaterialTheme.colorScheme.primary
+    // Amounts use the chosen goal's own currency.
+    val goalMoney = selectedGoal?.money(currencyCode) ?: Money.of(currencyCode)
     val parsedAmount = amountText.toDoubleOrNull() ?: 0.0
     val amountError = if (showErrors && parsedAmount <= 0.0) "Ingresa un monto mayor a 0" else null
 
@@ -652,15 +396,17 @@ fun DepositSheet(
             {
                 FormError(
                     when {
-                        showErrors && selectedGoal == null -> "Selecciona una meta."
+                        showErrors && selectedGoal == null -> "Elige para qué meta es este ahorro."
                         amountError != null -> amountError
                         else -> null
                     }
                 )
                 SheetPrimaryButton(
-                    text = if (parsedAmount > 0) {
-                        "Guardar ${formatCurrency(parsedAmount, currencyCode, showDecimals = parsedAmount % 1.0 != 0.0)}"
-                    } else "Confirmar ahorro",
+                    text = when {
+                        selectedGoal == null -> "Elige una meta"
+                        parsedAmount > 0 -> "Guardar ${formatMoney(parsedAmount, goalMoney)}"
+                        else -> "Confirmar ahorro"
+                    },
                     icon = Icons.Rounded.CheckCircle,
                     loading = isSaving,
                     onClick = {
@@ -721,7 +467,7 @@ fun DepositSheet(
             return@MotoFormSheet
         }
 
-        FormSection(title = "¿A qué meta?") {
+        FormSection(title = "¿Para qué meta es?") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -731,8 +477,10 @@ fun DepositSheet(
                 goals.sortedBy { it.completed }.forEach { goal ->
                     GoalSelectCard(
                         goal = goal,
-                        currencyCode = currencyCode,
+                        money = goal.money(currencyCode),
                         selected = goal.id == selectedGoalId,
+                        userId = userId,
+                        motorcycle = motorcycle,
                         onClick = { selectedGoalId = goal.id }
                     )
                 }
@@ -744,17 +492,18 @@ fun DepositSheet(
                 value = amountText,
                 onValueChange = { amountText = it },
                 currencyCode = currencyCode,
+                symbolOverride = goalMoney.symbol,
                 label = "¿Cuánto ahorraste?",
                 accent = accent,
                 errorText = amountError,
                 supportingText = selectedGoal?.takeIf { !it.completed }?.let {
-                    "Faltan ${formatCurrency(it.remainingAmount, currencyCode)} para completar esta meta"
+                    "Faltan ${formatMoney(it.remainingAmount, goalMoney)} para completar esta meta"
                 },
                 modifier = Modifier.testTag("deposit_amount_input")
             )
             val presets = listOf(50, 100, 250, 500)
             val options = presets.map { p ->
-                "+${formatCurrency(p.toDouble(), currencyCode)}" to {
+                "+${formatMoney(p.toDouble(), goalMoney)}" to {
                     val next = (amountText.toDoubleOrNull() ?: 0.0) + p
                     amountText = if (next % 1.0 == 0.0) next.toLong().toString() else "%.2f".format(next)
                 }
@@ -823,49 +572,44 @@ fun DepositSheet(
 @Composable
 private fun GoalSelectCard(
     goal: SavingsGoal,
-    currencyCode: String,
+    money: Money,
     selected: Boolean,
+    userId: String,
+    motorcycle: Motorcycle?,
     onClick: () -> Unit
 ) {
-    val accent = if (goal.completed) MaterialTheme.colorScheme.tertiary else goal.categoryEnum.accentColor()
+    val accent = MaterialTheme.colorScheme.primary
+    val photo = rememberGoalPhoto(goal, motorcycle, userId)
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (selected) accent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (selected) accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             if (selected) 2.dp else 1.dp,
             if (selected) accent else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier
-            .width(164.dp)
+            .width(172.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag("deposit_goal_${goal.id}")
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(goal.categoryEnum.icon(), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Box {
+                val photoModifier = Modifier.fillMaxWidth().height(84.dp)
+                if (photo != null) {
+                    GoalPhotoImage(model = photo, contentDescription = "Foto de ${goal.title}", shape = RoundedCornerShape(12.dp), modifier = photoModifier)
+                } else {
+                    AddPhotoPlaceholder(onClick = null, shape = RoundedCornerShape(12.dp), label = "Sin foto", modifier = photoModifier)
                 }
                 if (selected) {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Seleccionada", tint = accent, modifier = Modifier.size(20.dp))
-                } else {
-                    Text(
-                        "${(goal.progressFraction * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = accent
+                    Icon(
+                        Icons.Rounded.CheckCircle,
+                        contentDescription = "Elegida",
+                        tint = accent,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp).background(Color.White, CircleShape)
                     )
                 }
             }
@@ -873,23 +617,21 @@ private fun GoalSelectCard(
                 goal.title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 2,
+                minLines = 2
             )
             LinearProgressIndicator(
                 progress = { goal.progressFraction },
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                color = accent,
+                color = HomeProgressOrange,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 gapSize = 0.dp,
                 drawStopIndicator = {}
             )
             Text(
-                if (goal.completed) "Completada" else "Faltan ${formatCurrency(goal.remainingAmount, currencyCode)}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                if (goal.completed) "¡Meta cumplida!" else "Faltan ${formatMoney(goal.remainingAmount, money)}",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -907,10 +649,13 @@ fun GoalDetailSheet(
     onDismiss: () -> Unit,
     onAddDeposit: () -> Unit,
     onEditGoal: () -> Unit,
-    onDeleteDeposit: (SavingsDeposit) -> Unit
+    onDeleteDeposit: (SavingsDeposit) -> Unit,
+    userId: String = "",
+    motorcycle: Motorcycle? = null
 ) {
-    val category = goal.categoryEnum
-    val accent = if (goal.completed) MaterialTheme.colorScheme.tertiary else category.accentColor()
+    val goalPhoto = rememberGoalPhoto(goal, motorcycle, userId)
+    val money = goal.money(currencyCode)
+    val accent = if (goal.completed) MaterialTheme.colorScheme.tertiary else HomeProgressOrange
     var pendingDelete by remember { mutableStateOf<SavingsDeposit?>(null) }
     val daysLeft = goal.targetDate.takeIf { it.isNotBlank() }?.let { daysUntil(it) }
     val monthsLeft = goal.targetDate.takeIf { it.isNotBlank() }?.let { monthsUntil(it) }
@@ -919,13 +664,15 @@ fun GoalDetailSheet(
         onDismiss = onDismiss,
         header = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    SheetHeader(
-                        icon = if (goal.completed) Icons.Rounded.CheckCircle else category.icon(),
-                        title = goal.title,
-                        subtitle = category.labelEs,
-                        accent = accent
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        goal.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (goal.completed) {
+                        Text("¡Meta cumplida!", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary)
+                    }
                 }
                 IconButton(onClick = onEditGoal) {
                     Icon(Icons.Rounded.Edit, contentDescription = "Editar meta", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -952,6 +699,22 @@ fun GoalDetailSheet(
             }
         }
     ) {
+        // Same photo as in Home and Goals, shown whole (no crop)
+        if (goalPhoto != null) {
+            GoalPhotoImage(
+                model = goalPhoto,
+                contentDescription = "Foto de ${goal.title}",
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().height(180.dp)
+            )
+        } else {
+            AddPhotoPlaceholder(
+                onClick = onEditGoal,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().height(96.dp)
+            )
+        }
+
         // Progress hero
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -976,7 +739,7 @@ fun GoalDetailSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            formatCurrency(goal.savedAmount, currencyCode),
+                            formatMoney(goal.savedAmount, money),
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontFeatureSettings = "tnum",
                                 fontWeight = FontWeight.Bold
@@ -984,13 +747,13 @@ fun GoalDetailSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            "de ${formatCurrency(goal.targetAmount, currencyCode)}",
+                            "de ${formatMoney(goal.targetAmount, money)}",
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        "${(goal.progressFraction * 100).toInt()}%",
+                        formatPercentOneDecimal(if (goal.targetAmount > 0) goal.savedAmount / goal.targetAmount else 0.0),
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontFeatureSettings = "tnum",
                             fontWeight = FontWeight.Bold
@@ -1012,7 +775,7 @@ fun GoalDetailSheet(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DetailStat(
                 label = "Faltan",
-                value = if (goal.completed) "—" else formatCurrency(goal.remainingAmount, currencyCode),
+                value = if (goal.completed) "—" else formatMoney(goal.remainingAmount, money),
                 modifier = Modifier.weight(1.2f)
             )
             DetailStat(
@@ -1040,7 +803,7 @@ fun GoalDetailSheet(
             InfoHint(
                 icon = Icons.Rounded.Insights,
                 title = "Para llegar a tiempo",
-                text = "Ahorra ~${formatCurrency(ceil(goal.remainingAmount / monthsLeft), currencyCode)} al mes " +
+                text = "Ahorra ~${formatMoney(ceil(goal.remainingAmount / monthsLeft), money)} al mes " +
                     "durante $monthsLeft ${if (monthsLeft == 1) "mes" else "meses"}.",
                 accent = accent
             )
@@ -1084,7 +847,10 @@ fun GoalDetailSheet(
                         deposits.forEach { dep ->
                             DepositRow(
                                 deposit = dep,
-                                currencyCode = currencyCode,
+                                money = money,
+                                goal = goal,
+                                userId = userId,
+                                motorcycle = motorcycle,
                                 onDelete = { pendingDelete = dep }
                             )
                         }
@@ -1098,7 +864,7 @@ fun GoalDetailSheet(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("¿Eliminar aporte?") },
-            text = { Text("Se quitará el aporte de ${formatCurrency(dep.amount, currencyCode)} de esta meta.") },
+            text = { Text("Se quitará el aporte de ${formatMoney(dep.amount, money)} de esta meta.") },
             confirmButton = {
                 TextButton(
                     onClick = {

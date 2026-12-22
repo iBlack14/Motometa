@@ -1,17 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,19 +17,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,238 +41,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.CategoryBreakdown
 import com.example.data.MonthlyPoint
 import com.example.data.formatCompactCurrency
-import com.example.data.formatCurrency
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.sin
 
-@Composable
-fun TachometerGauge(
-    savedAmount: Double,
-    targetAmount: Double,
-    currencyCode: String,
-    modifier: Modifier = Modifier
-) {
-    val rawProgress = if (targetAmount > 0.0) (savedAmount / targetAmount).toFloat().coerceIn(0f, 1f) else 0f
-    var started by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { started = true }
-
-    val animatedProgress by animateFloatAsState(
-        targetValue = if (started) rawProgress else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessVeryLow
-        ),
-        label = "gauge_progress"
-    )
-    val pulseTransition = rememberInfiniteTransition(label = "gauge_beacon")
-    val beaconPulse by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.45f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "beacon_pulse"
-    )
-
-    val percentInt = (rawProgress * 100f).toInt()
-    val remaining = (targetAmount - savedAmount).coerceAtLeast(0.0)
-
-    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val tertiaryColor = MaterialTheme.colorScheme.tertiary
-    val tickColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(220.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(
-            modifier = Modifier
-                .size(220.dp)
-                .padding(8.dp)
-        ) {
-            val strokeWidth = 18.dp.toPx()
-            val inset = strokeWidth / 2f + 10.dp.toPx()
-            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-            val topLeft = Offset(inset, inset)
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val startAngle = 150f
-            val totalSweep = 240f
-
-            // Radial tachometer ticks
-            val tickRadiusOuter = size.minDimension / 2f
-            val tickRadiusInnerMajor = tickRadiusOuter - 9.dp.toPx()
-            val tickRadiusInnerMinor = tickRadiusOuter - 4.5.dp.toPx()
-            val totalTicks = 24
-            for (i in 0..totalTicks) {
-                val angleDeg = startAngle + (totalSweep * i / totalTicks)
-                val angleRad = angleDeg * (PI / 180.0)
-                val isMajor = i % 4 == 0
-                val isLit = animatedProgress > 0.005f && i <= (animatedProgress * totalTicks)
-                val rIn = if (isMajor) tickRadiusInnerMajor else tickRadiusInnerMinor
-                val start = Offset(
-                    center.x + (cos(angleRad) * rIn).toFloat(),
-                    center.y + (sin(angleRad) * rIn).toFloat()
-                )
-                val end = Offset(
-                    center.x + (cos(angleRad) * tickRadiusOuter).toFloat(),
-                    center.y + (sin(angleRad) * tickRadiusOuter).toFloat()
-                )
-                drawLine(
-                    color = when {
-                        isLit && rawProgress >= 1f -> tertiaryColor
-                        isLit -> primaryColor.copy(alpha = 0.95f)
-                        else -> tickColor
-                    },
-                    start = start,
-                    end = end,
-                    strokeWidth = if (isMajor) 2.5.dp.toPx() else 1.5.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-
-            // Track ring
-            drawArc(
-                color = trackColor,
-                startAngle = startAngle,
-                sweepAngle = totalSweep,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-            )
-
-            // Soft ambient halo glow behind active arc
-            if (animatedProgress > 0.005f) {
-                val sweep = totalSweep * animatedProgress
-                val glowColor = if (rawProgress >= 1f) tertiaryColor else primaryColor
-                drawArc(
-                    color = glowColor.copy(alpha = 0.22f),
-                    startAngle = startAngle,
-                    sweepAngle = sweep,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeWidth + 10.dp.toPx(), cap = StrokeCap.Round)
-                )
-
-                // Active sweep arc
-                drawArc(
-                    brush = if (rawProgress >= 1f) {
-                        Brush.linearGradient(listOf(tertiaryColor, primaryColor))
-                    } else {
-                        Brush.linearGradient(
-                            listOf(
-                                primaryColor,
-                                Color(0xFF72C6F0),
-                                if (rawProgress > 0.65f) tertiaryColor else primaryColor
-                            )
-                        )
-                    },
-                    startAngle = startAngle,
-                    sweepAngle = sweep,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                )
-
-                // Pulsing tip beacon dot
-                val endAngleRad = (startAngle + sweep) * (PI / 180.0)
-                val arcRadius = arcSize.width / 2f
-                val tip = Offset(
-                    center.x + (cos(endAngleRad) * arcRadius).toFloat(),
-                    center.y + (sin(endAngleRad) * arcRadius).toFloat()
-                )
-                drawCircle(
-                    color = glowColor.copy(alpha = 0.28f),
-                    radius = 11.dp.toPx() * beaconPulse,
-                    center = tip
-                )
-                drawCircle(
-                    color = glowColor,
-                    radius = 6.dp.toPx(),
-                    center = tip
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = 3.dp.toPx(),
-                    center = tip
-                )
-            }
-        }
-
-        // Center Telemetry Readout with rolling odometer counter
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.padding(top = 14.dp)
-        ) {
-            Text(
-                text = "$percentInt%",
-                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                color = if (rawProgress >= 1f) tertiaryColor else primaryColor
-            )
-            AnimatedCurrencyText(
-                amount = savedAmount,
-                currencyCode = currencyCode,
-                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = if (targetAmount > 0.0) {
-                    "de ${formatCurrency(targetAmount, currencyCode)}"
-                } else {
-                    "Sin meta configurada"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (targetAmount > 0.0) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = if (remaining <= 0.0) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        if (remaining <= 0.0) {
-                            LivePulseDot(color = tertiaryColor)
-                        }
-                        Text(
-                            text = if (remaining <= 0.0) {
-                                "Meta alcanzada"
-                            } else {
-                                "Faltan ${formatCurrency(remaining, currencyCode)}"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = if (remaining <= 0.0) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun MonthlyBarChart(
@@ -582,61 +343,3 @@ fun CumulativeGrowthChart(
     }
 }
 
-@Composable
-fun CategoryBreakdownItem(
-    item: CategoryBreakdown,
-    currencyCode: String,
-    modifier: Modifier = Modifier
-) {
-    val accent = item.category.accentColor()
-    val rawProgress = if (item.target > 0.0) (item.saved / item.target).toFloat().coerceIn(0f, 1f) else 0f
-    val animProgress by animateFloatAsState(
-        targetValue = rawProgress,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "category_progress"
-    )
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-                Text(
-                    text = item.category.labelEs,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Text(
-                text = "${formatCurrency(item.saved, currencyCode)} / ${formatCurrency(item.target, currencyCode)}",
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        LinearProgressIndicator(
-            progress = { animProgress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(7.dp)
-                .clip(CircleShape),
-            color = accent,
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            gapSize = 0.dp,
-            drawStopIndicator = {}
-        )
-    }
-}

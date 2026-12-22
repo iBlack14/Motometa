@@ -82,6 +82,8 @@ service cloud.firestore {
              data.savedAmount is number && data.savedAmount >= 0 && data.savedAmount <= 100000000 &&
              (!('targetDate' in data) || (data.targetDate is string && data.targetDate.size() <= 10 && (data.targetDate.size() == 0 || data.targetDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+             (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() <= 5)) &&
+             (!('currencySymbol' in data) || (data.currencySymbol is string && data.currencySymbol.size() <= 4)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -165,7 +167,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(goalId) &&
                          incoming().keys().hasAll(['userId', 'title', 'category', 'targetAmount', 'savedAmount', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'title', 'category', 'targetAmount', 'savedAmount', 'targetDate', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'targetAmount', 'savedAmount', 'targetDate', 'notes', 'currencyCode', 'currencySymbol', 'createdAt', 'updatedAt']) &&
                          isValidGoal(incoming());
 
         allow update: if isOwner(userId) &&
@@ -174,7 +176,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt && (
                            // Action: Edit goal metadata
-                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'targetAmount', 'targetDate', 'notes', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'targetAmount', 'targetDate', 'notes', 'currencyCode', 'currencySymbol', 'updatedAt']) ||
                            // Action: Adjust accumulated saved balance from deposit transaction
                            incoming().diff(existing()).affectedKeys().hasOnly(['savedAmount', 'updatedAt'])
                          );

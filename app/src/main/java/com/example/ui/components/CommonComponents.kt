@@ -14,14 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Savings
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.SportsMotorsports
-import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -44,37 +37,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.GoalCategory
 import com.example.data.SavingsDeposit
-import com.example.data.formatCurrency
+import com.example.data.Money
+import com.example.data.Motorcycle
+import com.example.data.SavingsGoal
+import com.example.data.formatMoney
+import com.example.ui.theme.HomeActionBlue
+import com.example.ui.theme.HomeDepositGreen
+import com.example.ui.theme.HomePhotoPlaceholder
 import com.example.data.monthShortName
-import com.example.ui.theme.CategoryAccessories
-import com.example.ui.theme.CategoryExhaust
-import com.example.ui.theme.CategoryGear
-import com.example.ui.theme.CategoryInsurance
-import com.example.ui.theme.CategoryMaintenance
-import com.example.ui.theme.CategoryMoto
-import com.example.ui.theme.CategoryOther
-
-fun GoalCategory.icon(): ImageVector = when (this) {
-    GoalCategory.MOTO -> Icons.Rounded.TwoWheeler
-    GoalCategory.GEAR -> Icons.Rounded.SportsMotorsports
-    GoalCategory.ACCESSORIES -> Icons.Rounded.Extension
-    GoalCategory.EXHAUST -> Icons.Rounded.LocalFireDepartment
-    GoalCategory.MAINTENANCE -> Icons.Rounded.Build
-    GoalCategory.INSURANCE -> Icons.Rounded.Shield
-    GoalCategory.OTHER -> Icons.Rounded.Savings
-}
-
-fun GoalCategory.accentColor(): Color = when (this) {
-    GoalCategory.MOTO -> CategoryMoto
-    GoalCategory.GEAR -> CategoryGear
-    GoalCategory.ACCESSORIES -> CategoryAccessories
-    GoalCategory.EXHAUST -> CategoryExhaust
-    GoalCategory.MAINTENANCE -> CategoryMaintenance
-    GoalCategory.INSURANCE -> CategoryInsurance
-    GoalCategory.OTHER -> CategoryOther
-}
 
 @Composable
 fun CockpitCard(
@@ -162,16 +133,20 @@ fun KpiTile(
     }
 }
 
+/**
+ * One deposit in a list: the goal's photo (or a light-blue box with its initial), goal name,
+ * date and note, and the amount in that goal's currency.
+ */
 @Composable
 fun DepositRow(
     deposit: SavingsDeposit,
-    currencyCode: String,
+    money: Money,
+    goal: SavingsGoal?,
+    userId: String,
+    motorcycle: Motorcycle?,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val category = deposit.categoryEnum
-    val accent = category.accentColor()
-
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -179,19 +154,21 @@ fun DepositRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(MaterialTheme.shapes.small)
-                .background(accent.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = category.icon(),
-                contentDescription = category.labelEs,
-                tint = accent,
-                modifier = Modifier.size(20.dp)
-            )
+        val photo = goal?.let { rememberGoalPhoto(it, motorcycle, userId) }
+        val thumbModifier = Modifier.size(width = 56.dp, height = 40.dp)
+        if (photo != null) {
+            GoalPhotoImage(model = photo, contentDescription = null, shape = RoundedCornerShape(10.dp), modifier = thumbModifier)
+        } else {
+            Box(
+                modifier = thumbModifier.clip(RoundedCornerShape(10.dp)).background(HomePhotoPlaceholder),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = deposit.goalTitle.trim().take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = HomeActionBlue
+                )
+            }
         }
 
         Column(modifier = Modifier.weight(1f)) {
@@ -214,9 +191,9 @@ fun DepositRow(
         }
 
         Text(
-            text = "+${formatCurrency(deposit.amount, currencyCode)}",
+            text = "+${formatMoney(deposit.amount, money)}",
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.tertiary
+            color = HomeDepositGreen
         )
 
         if (onDelete != null) {

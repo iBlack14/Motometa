@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.motometa.kwrpxz"
     minSdk = 24
     targetSdk = 37
-    versionCode = 6
-    versionName = "1.5"
+    versionCode = 8
+    versionName = "1.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -114,6 +114,7 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.play.services.auth)
+  implementation(libs.icons.lucide.cmp)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

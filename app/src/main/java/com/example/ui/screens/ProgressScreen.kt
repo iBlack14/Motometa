@@ -39,10 +39,11 @@ import com.example.data.SavingsDeposit
 import com.example.data.formatCurrency
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
-import com.example.ui.components.CategoryBreakdownItem
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CumulativeGrowthChart
 import com.example.ui.components.DepositRow
+import com.example.data.Money
+import com.example.data.money
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MonthlyBarChart
 import com.example.ui.components.StaggeredReveal
@@ -341,31 +342,6 @@ fun ProgressScreen(
             }
         }
 
-        // Category Breakdown
-        if (snapshot.categoryBreakdowns.isNotEmpty()) {
-            item {
-                StaggeredReveal(delayMillis = 160L) {
-                CockpitCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "DISTRIBUCIÓN POR CATEGORÍA",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        snapshot.categoryBreakdowns.forEach { breakdown ->
-                            CategoryBreakdownItem(item = breakdown, currencyCode = currency)
-                        }
-                    }
-                }
-                }
-            }
-        }
-
         // Selected Month Deposit History
         item {
             Row(
@@ -401,9 +377,13 @@ fun ProgressScreen(
                 CockpitCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         snapshot.selectedMonthDeposits.forEach { dep ->
+                            val depGoal = snapshot.goals.firstOrNull { it.id == dep.goalId }
                             DepositRow(
                                 deposit = dep,
-                                currencyCode = currency,
+                                money = depGoal?.money(currency) ?: Money.of(currency),
+                                goal = depGoal,
+                                userId = snapshot.userId,
+                                motorcycle = snapshot.motorcycle,
                                 onDelete = { onDeleteDeposit(dep) }
                             )
                         }

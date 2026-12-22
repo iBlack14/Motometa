@@ -1,5 +1,6 @@
 package com.example.ui.sheets
 
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -52,7 +53,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.AccountBalance
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -104,6 +104,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.composables.icons.lucide.CreditCard
+import com.composables.icons.lucide.Landmark
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.QrCode
+import com.composables.icons.lucide.Smartphone
+import com.composables.icons.lucide.Wallet
 import com.example.R
 import com.example.data.CurrencyOption
 import com.example.data.PaymentAccount
@@ -123,36 +129,36 @@ private fun PaymentAccountType.brandStyle(): AccountBrandStyle = when (this) {
     PaymentAccountType.YAPE -> AccountBrandStyle(
         primary = Color(0xFF742284),
         secondary = Color(0xFFA855F7),
-        icon = Icons.Rounded.Smartphone,
+        icon = Lucide.Smartphone,
         logoRes = R.drawable.ic_brand_yape
     )
     PaymentAccountType.PLIN -> AccountBrandStyle(
         primary = Color(0xFF0097A7),
         secondary = Color(0xFF22D3EE),
-        icon = Icons.Rounded.QrCode2,
+        icon = Lucide.QrCode,
         logoRes = R.drawable.ic_brand_plin
     )
     PaymentAccountType.EFECTIBANK -> AccountBrandStyle(
         primary = Color(0xFF0047FF),
         secondary = Color(0xFF3B82F6),
-        icon = Icons.Rounded.AccountBalance,
+        icon = Lucide.Landmark,
         logoRes = R.drawable.ic_brand_efectibank,
         logoBackground = Color.White
     )
     PaymentAccountType.BANK -> AccountBrandStyle(
         primary = Color(0xFF0D47A1),
         secondary = Color(0xFF2563EB),
-        icon = Icons.Rounded.AccountBalance
+        icon = Lucide.Landmark
     )
     PaymentAccountType.WALLET -> AccountBrandStyle(
         primary = Color(0xFF047857),
         secondary = Color(0xFF10B981),
-        icon = Icons.Rounded.AccountBalanceWallet
+        icon = Lucide.Wallet
     )
     PaymentAccountType.OTHER -> AccountBrandStyle(
         primary = Color(0xFF334155),
         secondary = Color(0xFF64748B),
-        icon = Icons.Rounded.CreditCard
+        icon = Lucide.CreditCard
     )
 }
 
@@ -239,7 +245,7 @@ fun PaymentAccountsSheet(
         onDismiss = onDismiss,
         header = {
             SheetHeader(
-                icon = Icons.Rounded.QrCode2,
+                icon = Lucide.QrCode,
                 title = "Mis cuentas y QR",
                 subtitle = "Guarda Yape, Plin, Efectibank o bancos",
                 onClose = onDismiss
@@ -1486,115 +1492,97 @@ private fun EfectibankGmailDetectorCard(
                 }
             }
 
-            Button(
-                onClick = {
-                    val activity = context.findActivity()
-                    if (activity == null) {
-                        onNotify("No se pudo abrir la autorización de Google.")
-                        return@Button
-                    }
-                    scope.launch {
-                        syncingGmail = true
-                        when (val outcome = GmailEfectibankSync.authorizeAndSync(activity)) {
-                            is GmailSyncOutcome.NeedsConsent -> {
-                                gmailConsentLauncher.launch(
-                                    IntentSenderRequest.Builder(outcome.intentSender).build()
-                                )
-                            }
-                            is GmailSyncOutcome.Synced -> {
-                                gmailLinked = true
-                                syncingGmail = false
-                                val first = outcome.payments.firstOrNull()
-                                if (first != null) {
-                                    EfectibankPaymentBus.emit(first)
-                                    onNotify("Pago detectado: S/ ${first.amountText}")
-                                } else {
-                                    onNotify("Gmail sincronizado. Sin pagos nuevos de Efectibank.")
+            if (!gmailLinked) {
+                Button(
+                    onClick = {
+                        val activity = context.findActivity()
+                        if (activity == null) {
+                            onNotify("No se pudo abrir la autorización de Google.")
+                            return@Button
+                        }
+                        scope.launch {
+                            syncingGmail = true
+                            when (val outcome = GmailEfectibankSync.authorizeAndSync(activity)) {
+                                is GmailSyncOutcome.NeedsConsent -> {
+                                    gmailConsentLauncher.launch(
+                                        IntentSenderRequest.Builder(outcome.intentSender).build()
+                                    )
+                                }
+                                is GmailSyncOutcome.Synced -> {
+                                    gmailLinked = true
+                                    syncingGmail = false
+                                    val first = outcome.payments.firstOrNull()
+                                    if (first != null) {
+                                        EfectibankPaymentBus.emit(first)
+                                        onNotify("Pago detectado: S/ ${first.amountText}")
+                                    } else {
+                                        onNotify("Gmail vinculado correctamente.")
+                                    }
+                                }
+                                is GmailSyncOutcome.LaunchedBrowser -> {
+                                    syncingGmail = false
+                                    onNotify("Autoriza Gmail en el navegador para completar la vinculación.")
+                                }
+                                is GmailSyncOutcome.Failed -> {
+                                    syncingGmail = false
+                                    onNotify(outcome.message)
                                 }
                             }
-                            is GmailSyncOutcome.LaunchedBrowser -> {
-                                syncingGmail = false
-                                onNotify("Autoriza Gmail en el navegador para completar la vinculación.")
-                            }
-                            is GmailSyncOutcome.Failed -> {
-                                syncingGmail = false
-                                onNotify(outcome.message)
-                            }
-                        }
-                    }
-                },
-                enabled = !syncingGmail,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = efectibankStyle.primary,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (syncingGmail) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    text = if (gmailLinked) "Sincronizar Gmail ahora" else "Vincular mi Gmail",
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            OutlinedButton(
-                onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val hasNotifPerm = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.POST_NOTIFICATIONS
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!hasNotifPerm) {
-                            postNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    }
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                        )
-                    }.onFailure {
-                        onNotify("Abre Ajustes > Acceso a notificaciones y activa MotoMeta.")
-                    }
-                },
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (listenerEnabled) "Notificaciones en tiempo real: Activas" else "Activar también por notificaciones",
-                    fontWeight = FontWeight.SemiBold,
-                    color = statusColor
-                )
-            }
-
-            if (userId.isNotBlank()) {
-                TextButton(
-                    onClick = {
-                        if (PaymentQrHelper.copyToClipboard(context, "MotoMeta UID", userId)) {
-                            onNotify("UID copiado para vincular Google Apps Script")
                         }
                     },
+                    enabled = !syncingGmail,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = efectibankStyle.primary,
+                        contentColor = Color.White
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
+                    if (syncingGmail) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Text(
-                        text = "Copiar mi UID (sincronización en la nube)",
-                        style = MaterialTheme.typography.labelMedium
+                        text = "Vincular mi Gmail",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (!listenerEnabled) {
+                OutlinedButton(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val hasNotifPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!hasNotifPerm) {
+                                postNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        }.onFailure {
+                            onNotify("Abre Ajustes > Acceso a notificaciones y activa MotoMeta.")
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Activar también por notificaciones",
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor
                     )
                 }
             }

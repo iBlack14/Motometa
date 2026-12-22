@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
@@ -24,15 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoGraph
-import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoGraph
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -49,11 +44,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,7 +68,6 @@ import com.example.notifications.GmailSyncOutcome
 import com.example.ui.auth.findActivity
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.components.FloatingDockItem
 import com.example.ui.components.FloatingNavDock
@@ -87,13 +79,31 @@ import com.example.ui.components.ambientCockpitGlow
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GoalsScreen
 import com.example.ui.screens.ProgressScreen
+import com.composables.icons.lucide.House
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Target
+import com.composables.icons.lucide.TrendingUp
 import com.example.ui.sheets.DepositSheet
 import com.example.ui.sheets.GoalDetailSheet
-import com.example.ui.sheets.GoalEditorSheet
+import com.example.ui.sheets.GoalFormScreen
+import com.example.data.formatMoney
+import com.example.data.money
 import com.example.ui.sheets.MotorcycleEditorSheet
 import com.example.ui.sheets.PaymentAccountsSheet
 import com.example.ui.sheets.ProfileSettingsSheet
 import com.example.ui.viewmodel.MotoMetaViewModel
+import com.example.ui.components.GoalPhotoRevision
+import com.example.ui.theme.HomeBackground
+import com.example.data.formatCurrency
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 private enum class MotoTab(
     val label: String,
@@ -101,9 +111,9 @@ private enum class MotoTab(
     val inactiveIcon: ImageVector,
     val testTag: String
 ) {
-    HOME("Inicio", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-    GOALS("Metas", Icons.Rounded.Flag, Icons.Outlined.Flag, "nav_goals"),
-    PROGRESS("Progreso", Icons.Rounded.AutoGraph, Icons.Outlined.AutoGraph, "nav_progress")
+    HOME("Inicio", Lucide.House, Lucide.House, "nav_home"),
+    GOALS("Metas", Lucide.Target, Lucide.Target, "nav_goals"),
+    PROGRESS("Avance", Lucide.TrendingUp, Lucide.TrendingUp, "nav_progress")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,7 +146,8 @@ fun MotoMetaApp(
             initializer {
                 MotoMetaViewModel(
                     repository = MotoMetaRepository(firestore),
-                    currentUserId = currentUserId
+                    currentUserId = currentUserId,
+                    appContext = context.applicationContext
                 )
             }
         }
@@ -147,6 +158,8 @@ fun MotoMetaApp(
     val pendingPayments by viewModel.pendingPayments.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     var activeToast by remember { mutableStateOf<MotoToastData?>(null) }
+    val undoSnackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var nextToastId by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(viewModel) {
@@ -211,7 +224,7 @@ fun MotoMetaApp(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .ambientCockpitGlow()
+            .then(if (currentTab != MotoTab.PROGRESS) Modifier.background(HomeBackground) else Modifier.ambientCockpitGlow())
     ) {
         val useRail = maxWidth >= 600.dp
 
@@ -276,7 +289,7 @@ fun MotoMetaApp(
                                             MotoMetaIsotipo(size = 28.dp)
                                             Text(
                                                 text = when (tab) {
-                                                    MotoTab.GOALS -> "MIS METAS"
+                                                    MotoTab.GOALS -> "Mis metas"
                                                     MotoTab.PROGRESS -> "PROGRESO"
                                                     MotoTab.HOME -> ""
                                                 },
@@ -393,10 +406,28 @@ fun MotoMetaApp(
                                             userId = currentUserId,
                                             snapshot = snapshot,
                                             photoRevision = photoRevision,
+                                            isSaving = isSaving,
                                             onEditMotorcycle = { showMotoSheet = true },
-                                            onQuickDeposit = {
-                                                depositPreselectedGoalId = snapshot.goals.firstOrNull()?.id
-                                                showDepositSheet = true
+                                            onQuickDeposit = { goal, amount ->
+                                                viewModel.quickDeposit(goal.id, amount) { depositId ->
+                                                    scope.launch {
+                                                        undoSnackbar.currentSnackbarData?.dismiss()
+                                                        val result = undoSnackbar.showSnackbar(
+                                                            message = "Aportaste ${formatCurrency(amount, snapshot.profile.currencyCode)} a ${goal.title}",
+                                                            actionLabel = "Deshacer",
+                                                            withDismissAction = true,
+                                                            duration = SnackbarDuration.Long
+                                                        )
+                                                        if (result == SnackbarResult.ActionPerformed) {
+                                                            viewModel.undoQuickDeposit(depositId, goal.id, amount)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onOpenGoal = { goal -> detailGoalId = goal.id },
+                                            onEditGoal = { goal ->
+                                                editingGoal = goal
+                                                showGoalEditor = true
                                             },
                                             onOpenGoals = { currentTab = MotoTab.GOALS },
                                             onOpenProgress = { currentTab = MotoTab.PROGRESS },
@@ -421,6 +452,8 @@ fun MotoMetaApp(
                                                 depositPreselectedGoalId = goal.id
                                                 showDepositSheet = true
                                             },
+                                            onSetGoalPhoto = { goal, draft -> viewModel.setGoalPhoto(goal.id, draft) },
+                                            onEditMotorcycle = { showMotoSheet = true },
                                             modifier = contentModifier
                                         )
                                         MotoTab.PROGRESS -> ProgressScreen(
@@ -452,6 +485,7 @@ fun MotoMetaApp(
                                                 currencyCode = currency,
                                                 onSuccess = {
                                                     photoRevision++
+                                                    GoalPhotoRevision.bump()
                                                     showMotoSheet = false
                                                 }
                                             )
@@ -461,26 +495,37 @@ fun MotoMetaApp(
 
                                 if (showGoalEditor) {
                                     val target = editingGoal
-                                    GoalEditorSheet(
+                                    val targetDeposits = target?.let { g -> snapshot.deposits.filter { it.goalId == g.id } }.orEmpty()
+                                    GoalFormScreen(
                                         existing = target,
-                                        currencyCode = snapshot.profile.currencyCode,
+                                        defaultCurrencyCode = snapshot.profile.currencyCode,
+                                        userId = currentUserId,
+                                        motorcycle = snapshot.motorcycle,
                                         isSaving = isSaving,
+                                        existingDepositsCount = targetDeposits.size,
+                                        existingDepositsTotal = target?.takeIf { targetDeposits.isNotEmpty() }?.let { g ->
+                                            formatMoney(targetDeposits.sumOf { it.amount }, g.money(snapshot.profile.currencyCode))
+                                        },
                                         onDismiss = {
                                             showGoalEditor = false
                                             editingGoal = null
                                         },
-                                        onSave = { title, cat, amount, date, notes, currency ->
+                                        onSave = { form ->
                                             if (target == null) {
                                                 viewModel.createGoal(
-                                                    title, cat, amount, date, notes,
-                                                    currencyCode = currency
+                                                    form.title, form.amount, form.targetDateIso, form.notes,
+                                                    currencyCode = form.currencyCode,
+                                                    currencySymbol = form.currencySymbol,
+                                                    photoChange = form.photoChange
                                                 ) {
                                                     showGoalEditor = false
                                                 }
                                             } else {
                                                 viewModel.updateGoal(
-                                                    target.id, title, cat, amount, date, notes,
-                                                    currencyCode = currency
+                                                    target.id, form.title, form.amount, form.targetDateIso, form.notes,
+                                                    currencyCode = form.currencyCode,
+                                                    currencySymbol = form.currencySymbol,
+                                                    photoChange = form.photoChange
                                                 ) {
                                                     showGoalEditor = false
                                                     editingGoal = null
@@ -495,6 +540,11 @@ fun MotoMetaApp(
                                                     detailGoalId = null
                                                 }
                                             }
+                                        },
+                                        onEditMotoPhoto = {
+                                            showGoalEditor = false
+                                            editingGoal = null
+                                            showMotoSheet = true
                                         }
                                     )
                                 }
@@ -519,7 +569,9 @@ fun MotoMetaApp(
                                             editingGoal = activeDetailGoal
                                             showGoalEditor = true
                                         },
-                                        onDeleteDeposit = viewModel::deleteDeposit
+                                        onDeleteDeposit = viewModel::deleteDeposit,
+                                        userId = currentUserId,
+                                        motorcycle = snapshot.motorcycle
                                     )
                                 }
 
@@ -529,6 +581,8 @@ fun MotoMetaApp(
                                         preselectedGoalId = depositPreselectedGoalId,
                                         currencyCode = snapshot.profile.currencyCode,
                                         isSaving = isSaving,
+                                        userId = currentUserId,
+                                        motorcycle = snapshot.motorcycle,
                                         initialAmount = depositPrefillAmount,
                                         initialNote = depositPrefillNote,
                                         onDismiss = {
@@ -697,20 +751,40 @@ fun MotoMetaApp(
                         selectedIndex = currentTab.ordinal,
                         onSelect = { idx -> currentTab = MotoTab.entries[idx] },
                         onQuickAction = {
-                            if (currentTab == MotoTab.GOALS || snapshot.goals.isEmpty()) {
+                            if (snapshot.goals.isEmpty()) {
                                 editingGoal = null
                                 showGoalEditor = true
                             } else {
-                                depositPreselectedGoalId = snapshot.goals.firstOrNull()?.id
+                                // "+ Ahorrar" asks which goal the money is for.
+                                depositPreselectedGoalId = null
                                 showDepositSheet = true
                             }
                         },
-                        quickActionContentDescription = if (currentTab == MotoTab.GOALS || snapshot.goals.isEmpty()) {
-                            "Crear nueva meta"
+                        quickActionLabel = "Ahorrar",
+                        quickActionContentDescription = if (snapshot.goals.isEmpty()) {
+                            "Ahorrar: primero crea una meta"
                         } else {
-                            "Registrar ahorro"
+                            "Ahorrar: registrar un aporte"
                         },
+                        backgroundColor = if (currentTab != MotoTab.PROGRESS) HomeBackground else MaterialTheme.colorScheme.background,
                         modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+
+                // "Deshacer" bar for quick deposits, shown just above the bottom menu
+                SnackbarHost(
+                    hostState = undoSnackbar,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 96.dp)
+                ) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = Color(0xFF0F1B2A),
+                        contentColor = Color.White,
+                        actionColor = Color(0xFF7CC4F0),
+                        dismissActionContentColor = Color.White
                     )
                 }
 

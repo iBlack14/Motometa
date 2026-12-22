@@ -1,5 +1,7 @@
 package com.example.ui.sheets
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
@@ -58,10 +60,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,14 +76,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.CurrencyOption
-import com.example.data.GoalCategory
 import com.example.data.monthShortName
-import com.example.ui.components.accentColor
-import com.example.ui.components.icon
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -314,6 +310,7 @@ fun AmountInput(
     currencyCode: String,
     label: String,
     modifier: Modifier = Modifier,
+    symbolOverride: String? = null,
     accent: Color = MaterialTheme.colorScheme.primary,
     supportingText: String? = null,
     errorText: String? = null,
@@ -331,7 +328,7 @@ fun AmountInput(
         },
         label = "amount_border"
     )
-    val symbol = CurrencyOption.fromCode(currencyCode).symbol
+    val symbol = symbolOverride?.takeIf { it.isNotBlank() } ?: CurrencyOption.fromCode(currencyCode).symbol
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(
@@ -452,87 +449,6 @@ fun QuickPickRow(
 }
 
 // ---------------------------------------------------------------------------
-// Category grid
-// ---------------------------------------------------------------------------
-
-@Composable
-fun CategoryGrid(
-    selected: GoalCategory,
-    onSelect: (GoalCategory) -> Unit,
-    modifier: Modifier = Modifier,
-    columns: Int = 4
-) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        GoalCategory.entries.chunked(columns).forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                row.forEach { cat ->
-                    CategoryTile(
-                        category = cat,
-                        selected = cat == selected,
-                        onClick = { onSelect(cat) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryTile(
-    category: GoalCategory,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val accent = category.accentColor()
-    val container by animateColorAsState(
-        if (selected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow,
-        label = "cat_container"
-    )
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = container,
-        border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) accent else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier
-            .heightIn(min = 78.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag("category_tile_${category.name}")
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
-        ) {
-            Icon(
-                imageVector = category.icon(),
-                contentDescription = null,
-                tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
-            )
-            Text(
-                text = category.labelEs,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Currency selector
 // ---------------------------------------------------------------------------
 
@@ -647,13 +563,6 @@ fun todayUtcMillis(): Long {
     }.timeInMillis
 }
 
-fun isoDatePlusMonths(months: Int): String {
-    val c = Calendar.getInstance(UTC).apply {
-        timeInMillis = todayUtcMillis()
-        add(Calendar.MONTH, months)
-    }
-    return utcMillisToIsoDate(c.timeInMillis)
-}
 
 /** Whole months (rounded up, min 1) from today until the given date; null if invalid or past. */
 fun monthsUntil(iso: String): Int? {
