@@ -463,10 +463,27 @@ class MotoMetaViewModel(
         GoalPhotoRevision.bump()
     }
 
-    fun deleteDeposit(deposit: SavingsDeposit) {
-        runMutation("Aporte eliminado") {
+    /** Deletes right away; [onDeleted] shows the "Deshacer" bar (no extra toast). */
+    fun deleteDeposit(deposit: SavingsDeposit, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
             repository.deleteDeposit(deposit)
+                .onSuccess { onDeleted() }
+                .onFailure { err -> _messages.tryEmit(err.message ?: "No se pudo borrar el aporte.") }
         }
+    }
+
+    /** "Deshacer": puts the deposit back with its same id, date, goal and note. */
+    fun restoreDeposit(deposit: SavingsDeposit) {
+        viewModelScope.launch {
+            repository.restoreDeposit(deposit)
+                .onFailure { err -> _messages.tryEmit(err.message ?: "No se pudo recuperar el aporte.") }
+        }
+    }
+
+    /** Progreso always opens on the current month. */
+    fun showCurrentMonth() {
+        _selectedYear.value = currentYear
+        _selectedMonth.value = currentMonth
     }
 
     fun savePaymentAccount(

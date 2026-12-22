@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import com.example.ui.theme.TextSub
+import com.example.ui.theme.TextMain
+import com.example.data.relativeDepositDate
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,7 +50,6 @@ import com.example.data.formatMoney
 import com.example.ui.theme.HomeActionBlue
 import com.example.ui.theme.HomeDepositGreen
 import com.example.ui.theme.HomePhotoPlaceholder
-import com.example.data.monthShortName
 
 @Composable
 fun CockpitCard(
@@ -147,24 +151,28 @@ fun DepositRow(
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val amountText = "+${formatMoney(deposit.amount, money).replace(' ', '\u00A0')}"
+    val dateText = relativeDepositDate(deposit)
+    val name = goal?.title?.takeIf { it.isNotBlank() } ?: deposit.goalTitle.ifBlank { "Meta" }
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         val photo = goal?.let { rememberGoalPhoto(it, motorcycle, userId) }
-        val thumbModifier = Modifier.size(width = 56.dp, height = 40.dp)
+        val thumbModifier = Modifier.size(width = 64.dp, height = 44.dp)
         if (photo != null) {
-            GoalPhotoImage(model = photo, contentDescription = null, shape = RoundedCornerShape(10.dp), modifier = thumbModifier)
+            GoalPhotoImage(model = photo, contentDescription = null, shape = RoundedCornerShape(12.dp), modifier = thumbModifier)
         } else {
             Box(
-                modifier = thumbModifier.clip(RoundedCornerShape(10.dp)).background(HomePhotoPlaceholder),
+                modifier = thumbModifier.clip(RoundedCornerShape(12.dp)).background(HomePhotoPlaceholder),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = deposit.goalTitle.trim().take(1).uppercase(),
+                    text = name.trim().take(1).uppercase(),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = HomeActionBlue
                 )
@@ -172,37 +180,37 @@ fun DepositRow(
         }
 
         Column(modifier = Modifier.weight(1f)) {
+            // Long names wrap to a second line instead of being cut with "..."
             Text(
-                text = deposit.goalTitle,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = name,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = TextMain,
+                maxLines = 2
             )
-            val dateLabel = "${deposit.day} ${monthShortName(deposit.month.toInt())} ${deposit.year}"
-            val subtitle = if (deposit.note.isNotBlank()) "$dateLabel • ${deposit.note}" else dateLabel
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = if (deposit.note.isNotBlank()) "$dateText • ${deposit.note}" else dateText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSub,
+                maxLines = 2,
+                softWrap = deposit.note.isNotBlank()
             )
         }
 
         Text(
-            text = "+${formatMoney(deposit.amount, money)}",
-            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-            color = HomeDepositGreen
+            text = amountText,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+            color = HomeDepositGreen,
+            maxLines = 1,
+            softWrap = false
         )
 
         if (onDelete != null) {
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(44.dp).testTag("delete_deposit_${deposit.id}")) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Eliminar aporte",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    contentDescription = "Borrar aporte de $amountText, $dateText",
+                    tint = TextSub,
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }

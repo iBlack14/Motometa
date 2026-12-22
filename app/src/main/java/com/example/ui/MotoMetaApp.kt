@@ -1,5 +1,7 @@
 package com.example.ui
 
+import com.example.data.Money
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
@@ -75,7 +77,6 @@ import com.example.ui.components.MotoMetaIsotipo
 import com.example.ui.components.MotoMetaWordmarkLogo
 import com.example.ui.components.MotoToastData
 import com.example.ui.components.MotoToastHost
-import com.example.ui.components.ambientCockpitGlow
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GoalsScreen
 import com.example.ui.screens.ProgressScreen
@@ -113,7 +114,7 @@ private enum class MotoTab(
 ) {
     HOME("Inicio", Lucide.House, Lucide.House, "nav_home"),
     GOALS("Metas", Lucide.Target, Lucide.Target, "nav_goals"),
-    PROGRESS("Avance", Lucide.TrendingUp, Lucide.TrendingUp, "nav_progress")
+    PROGRESS("Progreso", Lucide.TrendingUp, Lucide.TrendingUp, "nav_progress")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -170,6 +171,10 @@ fun MotoMetaApp(
     }
 
     var currentTab by remember { mutableStateOf(MotoTab.HOME) }
+    // Progreso always opens on the current month
+    LaunchedEffect(currentTab) {
+        if (currentTab == MotoTab.PROGRESS) viewModel.showCurrentMonth()
+    }
     var photoRevision by remember { mutableIntStateOf(0) }
 
     var showMotoSheet by remember { mutableStateOf(false) }
@@ -224,7 +229,7 @@ fun MotoMetaApp(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (currentTab != MotoTab.PROGRESS) Modifier.background(HomeBackground) else Modifier.ambientCockpitGlow())
+            .background(HomeBackground)
     ) {
         val useRail = maxWidth >= 600.dp
 
@@ -290,7 +295,7 @@ fun MotoMetaApp(
                                             Text(
                                                 text = when (tab) {
                                                     MotoTab.GOALS -> "Mis metas"
-                                                    MotoTab.PROGRESS -> "PROGRESO"
+                                                    MotoTab.PROGRESS -> "Progreso"
                                                     MotoTab.HOME -> ""
                                                 },
                                                 style = MaterialTheme.typography.titleLarge.copy(
@@ -460,12 +465,32 @@ fun MotoMetaApp(
                                             snapshot = snapshot,
                                             onSelectYear = viewModel::selectYear,
                                             onSelectMonth = viewModel::selectMonth,
-                                            onOpenSettings = { showProfileSheet = true },
+                                            onEditMonthlyTarget = { showProfileSheet = true },
                                             onAddDeposit = {
-                                                depositPreselectedGoalId = snapshot.goals.firstOrNull()?.id
+                                                depositPreselectedGoalId = null
                                                 showDepositSheet = true
                                             },
-                                            onDeleteDeposit = viewModel::deleteDeposit,
+                                            onDeleteDeposit = { dep ->
+                                                val depMoney = snapshot.goals.firstOrNull { it.id == dep.goalId }
+                                                    ?.money(snapshot.profile.currencyCode)
+                                                    ?: Money.of(snapshot.profile.currencyCode)
+                                                viewModel.deleteDeposit(dep) {
+                                                    scope.launch {
+                                                        undoSnackbar.currentSnackbarData?.dismiss()
+                                                        // Shown for 6 seconds; "Deshacer" puts it back in the same place
+                                                        val result = withTimeoutOrNull(6_000) {
+                                                            undoSnackbar.showSnackbar(
+                                                                message = "Aporte de ${formatMoney(dep.amount, depMoney)} borrado",
+                                                                actionLabel = "Deshacer",
+                                                                duration = SnackbarDuration.Indefinite
+                                                            )
+                                                        }
+                                                        if (result == SnackbarResult.ActionPerformed) {
+                                                            viewModel.restoreDeposit(dep)
+                                                        }
+                                                    }
+                                                }
+                                            },
                                             modifier = contentModifier
                                         )
                                     }
@@ -766,7 +791,7 @@ fun MotoMetaApp(
                         } else {
                             "Ahorrar: registrar un aporte"
                         },
-                        backgroundColor = if (currentTab != MotoTab.PROGRESS) HomeBackground else MaterialTheme.colorScheme.background,
+                        backgroundColor = HomeBackground,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }

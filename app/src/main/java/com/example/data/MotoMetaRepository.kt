@@ -535,6 +535,49 @@ class MotoMetaRepository(
         }.await()
     }
 
+    /**
+     * Puts back a deposit that was just deleted ("Deshacer"): same id, goal, date, note and
+     * createdAt, so it returns to its exact place in every list. Its amount is added back to the goal.
+     */
+    suspend fun restoreDeposit(deposit: SavingsDeposit): Result<Unit> = runMutation(
+        operationType = OperationType.CREATE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/deposits/${deposit.id}" }
+    ) {
+        val uid = requireUserId()
+        require(deposit.id.isNotBlank() && deposit.goalId.isNotBlank()) { "Aporte inválido." }
+        val goalRef = goalsCol(uid).document(deposit.goalId)
+        val depositRef = depositsCol(uid).document(deposit.id)
+        db.runTransaction { transaction ->
+            val goalSnap = transaction.get(goalRef)
+            if (!goalSnap.exists()) throw IllegalStateException("La meta de este aporte ya no existe.")
+            if (transaction.get(depositRef).exists()) return@runTransaction
+            val currentSaved = (goalSnap.get("savedAmount") as? Number)?.toDouble() ?: 0.0
+            transaction.update(
+                goalRef,
+                mapOf(
+                    "savedAmount" to (currentSaved + deposit.amount).coerceAtMost(MAX_AMOUNT),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            transaction.set(
+                depositRef,
+                mapOf(
+                    "userId" to uid,
+                    "goalId" to deposit.goalId,
+                    "goalTitle" to (goalSnap.getString("title")?.take(60)?.ifBlank { null } ?: deposit.goalTitle.ifBlank { "Meta" }),
+                    "category" to LegacyCategory.sanitize(goalSnap.getString("category")),
+                    "amount" to deposit.amount,
+                    "year" to deposit.year,
+                    "month" to deposit.month,
+                    "day" to deposit.day,
+                    "note" to deposit.note.take(180),
+                    "createdAt" to (deposit.createdAt ?: com.google.firebase.Timestamp.now()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
+    }
+
     suspend fun savePaymentAccount(
         existingId: String?,
         type: PaymentAccountType,

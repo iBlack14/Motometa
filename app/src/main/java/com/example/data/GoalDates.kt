@@ -1,6 +1,7 @@
 package com.example.data
 
 import java.util.Calendar
+import java.util.Locale
 
 /**
  * Calendar-only dates (no time, no time zone) for goal target dates, stored as "AAAA-MM-DD".
@@ -66,5 +67,27 @@ fun LocalDay.countdownLabelEs(today: LocalDay = LocalDay.today()): String {
         diff == 0L -> "Es $weekday, es hoy"
         diff == 1L -> "Es $weekday, falta 1 día"
         else -> "Es $weekday, faltan ${String.format(java.util.Locale.US, "%,d", diff)} días"
+    }
+}
+
+/** "Hoy, 22 dic", "Ayer, 21 dic", "18 dic" or "18 dic 2025". */
+fun relativeDepositDate(deposit: SavingsDeposit, today: Calendar = Calendar.getInstance()): String {
+    val y = deposit.year.toInt()
+    val m = deposit.month.toInt()
+    val d = deposit.day.toInt()
+    val base = "$d ${monthShortName(m).lowercase(Locale.forLanguageTag("es"))}"
+    val depositDay = Calendar.getInstance().apply {
+        clear()
+        set(y, m - 1, d)
+    }
+    val todayStart = (today.clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }
+    val diffDays = Math.round((todayStart.timeInMillis - depositDay.timeInMillis) / 86_400_000.0)
+    return when {
+        diffDays == 0L -> "Hoy, $base"
+        diffDays == 1L -> "Ayer, $base"
+        y != today.get(Calendar.YEAR) -> "$base $y"
+        else -> base
     }
 }

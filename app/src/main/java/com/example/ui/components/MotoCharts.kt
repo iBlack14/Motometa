@@ -1,345 +1,241 @@
 package com.example.ui.components
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import com.example.data.MonthlyPoint
-import com.example.data.formatCompactCurrency
-import kotlin.math.max
+import androidx.compose.ui.unit.sp
+import com.example.data.GrowthPoint
+import com.example.data.MonthBar
+import com.example.data.growthLabelsAlwaysShown
+import com.example.ui.theme.HomeActionBlue
+import com.example.ui.theme.HomeBackground
+import com.example.ui.theme.HomeDepositGreen
+import com.example.ui.theme.HomeProgressOrange
+import com.example.ui.theme.TextMain
+import com.example.ui.theme.TextSub
 
+private val MonthInitials = listOf("E", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
+private val ChartLine = Color(0xFFB7C7D4)
+private val TargetLine = Color(0xFF4A5E6E)
 
+/** Smallest visible bar, so even a tiny deposit can be seen. */
+val MinBarHeight = 5.dp
+
+/**
+ * 12 tappable month columns. Every column (not only its bar) selects the month.
+ * Orange = in progress, green = target met (the detail below says "Meta cumplida").
+ * Months without deposits have no bar. The dotted target line is drawn over everything.
+ */
 @Composable
-fun MonthlyBarChart(
-    series: List<MonthlyPoint>,
+fun MonthlyBars(
+    bars: List<MonthBar>,
     monthlyTarget: Double,
+    targetLabel: String?,
     selectedMonth: Int,
     onSelectMonth: (Int) -> Unit,
+    describeMonth: (MonthBar) -> String,
     modifier: Modifier = Modifier
 ) {
-    val haptics = LocalHapticFeedback.current
-    val maxVal = max(
-        max(series.maxOfOrNull { it.amount } ?: 0.0, monthlyTarget),
-        100.0
-    ) * 1.15
+    val labelRow = 34.dp
+    val plotTop = 30.dp
+    val plotHeight = 180.dp
+    val barArea = plotTop + plotHeight
+    val maxBar = bars.maxOfOrNull { it.amount } ?: 0.0
+    val scaleMax = maxOf(if (monthlyTarget > 0.0) monthlyTarget else 0.0, maxBar).takeIf { it > 0.0 } ?: 1.0
 
-    val revealAnim = remember(series) { Animatable(0f) }
-    LaunchedEffect(series) {
-        revealAnim.snapTo(0f)
-        revealAnim.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessLow
-            )
-        )
-    }
-
-    val barIdle = MaterialTheme.colorScheme.surfaceContainerHigh
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val primaryGlow = MaterialTheme.colorScheme.onPrimaryContainer
-    val greenColor = MaterialTheme.colorScheme.tertiary
-    val cyanColor = MaterialTheme.colorScheme.secondary
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(194.dp)
-                .pointerInput(series) {
-                    detectTapGestures { offset ->
-                        val colWidth = size.width / 12f
-                        val idx = (offset.x / colWidth).toInt().coerceIn(0, 11)
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectMonth(idx + 1)
-                    }
-                }
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val topPad = 14.dp.toPx()
-                val bottomPad = 10.dp.toPx()
-                val chartHeight = size.height - topPad - bottomPad
-                val colWidth = size.width / 12f
-                val barWidth = (colWidth * 0.56f).coerceAtLeast(8.dp.toPx())
-                val factor = revealAnim.value.coerceIn(0f, 1.05f)
-
-                for (i in 0..3) {
-                    val y = topPad + chartHeight * (i / 3f)
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                }
-
-                series.forEachIndexed { index, point ->
-                    val isSelected = point.month == selectedMonth
-                    val centerX = colWidth * index + colWidth / 2f
-
-                    if (isSelected) {
-                        drawRoundRect(
-                            color = primaryColor.copy(alpha = 0.14f),
-                            topLeft = Offset(colWidth * index + 1.dp.toPx(), topPad - 6.dp.toPx()),
-                            size = Size(colWidth - 2.dp.toPx(), chartHeight + 12.dp.toPx()),
-                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                        )
-                    }
-
-                    val fraction = ((point.amount / maxVal).toFloat() * factor).coerceIn(0f, 1f)
-                    val barHeight = if (point.amount > 0.0) {
-                        (chartHeight * fraction).coerceAtLeast(6.dp.toPx())
-                    } else {
-                        4.dp.toPx()
-                    }
-                    val left = centerX - barWidth / 2f
-                    val top = topPad + chartHeight - barHeight
-
-                    val barBrush = when {
-                        point.amount <= 0.0 -> Brush.verticalGradient(listOf(barIdle, barIdle))
-                        point.amount >= monthlyTarget && monthlyTarget > 0.0 -> Brush.verticalGradient(
-                            listOf(greenColor, greenColor.copy(alpha = 0.55f))
-                        )
-                        isSelected -> Brush.verticalGradient(listOf(primaryGlow, primaryColor))
-                        else -> Brush.verticalGradient(
-                            listOf(primaryColor, primaryColor.copy(alpha = 0.45f))
-                        )
-                    }
-
-                    // Soft glow cap on selected active bar
-                    if (isSelected && point.amount > 0.0) {
-                        drawRoundRect(
-                            color = primaryColor.copy(alpha = 0.35f),
-                            topLeft = Offset(left - 2.dp.toPx(), top - 2.dp.toPx()),
-                            size = Size(barWidth + 4.dp.toPx(), barHeight + 4.dp.toPx()),
-                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                        )
-                    }
-
-                    drawRoundRect(
-                        brush = barBrush,
-                        topLeft = Offset(left, top),
-                        size = Size(barWidth, barHeight),
-                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                    )
-                }
-
-                if (monthlyTarget > 0.0) {
-                    val targetY = topPad + chartHeight * (1f - (monthlyTarget / maxVal).toFloat().coerceIn(0f, 1f))
-                    drawLine(
-                        color = cyanColor,
-                        start = Offset(0f, targetY),
-                        end = Offset(size.width, targetY),
-                        strokeWidth = 2.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(modifier = Modifier.fillMaxWidth()) {
-            series.forEach { point ->
-                val isSelected = point.month == selectedMonth
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = point.shortLabel.take(1),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = when {
-                            isSelected -> primaryColor
-                            point.amount >= monthlyTarget && monthlyTarget > 0.0 -> greenColor
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+    Box(modifier = modifier.fillMaxWidth().height(barArea + labelRow)) {
+        Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            bars.forEach { bar ->
+                val selected = bar.month == selectedMonth
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) HomeBackground else Color.Transparent)
+                        .clickable(role = Role.Tab) { onSelectMonth(bar.month) }
+                        .semantics {
+                            contentDescription = describeMonth(bar)
+                            this.selected = selected
                         }
-                    )
+                        .testTag("month_${bar.month}"),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(barArea),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        if (bar.amount > 0.0) {
+                            val h = (plotHeight * (bar.amount / scaleMax).toFloat()).coerceAtLeast(MinBarHeight)
+                            Box(
+                                modifier = Modifier
+                                    .width(16.dp)
+                                    .height(h)
+                                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                    .background(if (bar.meetsTarget(monthlyTarget)) HomeDepositGreen else HomeProgressOrange)
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(labelRow), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = MonthInitials[bar.month - 1],
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                            ),
+                            color = if (selected) HomeActionBlue else TextSub
+                        )
+                    }
                 }
             }
         }
-    }
-}
 
-@Composable
-fun CumulativeGrowthChart(
-    series: List<MonthlyPoint>,
-    targetCap: Double,
-    selectedMonth: Int,
-    currencyCode: String,
-    modifier: Modifier = Modifier
-) {
-    val maxData = series.maxOfOrNull { it.cumulativeAmount } ?: 0.0
-    val maxVal = max(max(maxData, targetCap), 100.0) * 1.12
-
-    val drawProgress = remember(series) { Animatable(0f) }
-    LaunchedEffect(series) {
-        drawProgress.snapTo(0f)
-        drawProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing)
-        )
-    }
-
-    val lineColor = MaterialTheme.colorScheme.primary
-    val targetColor = MaterialTheme.colorScheme.secondary
-    val grid = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Máx. ${formatCompactCurrency(maxVal, currencyCode)}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (targetCap > 0.0) {
-                Text(
-                    text = "Meta: ${formatCompactCurrency(targetCap, currencyCode)}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = targetColor
-                )
-            }
-        }
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(172.dp)
-        ) {
-            val topPad = 10.dp.toPx()
-            val bottomPad = 10.dp.toPx()
-            val chartH = size.height - topPad - bottomPad
-            val stepX = if (series.size > 1) size.width / (series.size - 1) else size.width
-
-            for (i in 0..3) {
-                val y = topPad + chartH * (i / 3f)
+        // Baseline + dotted target line, on top of the columns so it is always complete
+        Canvas(modifier = Modifier.fillMaxWidth().height(barArea)) {
+            val base = size.height - 0.5.dp.toPx()
+            drawLine(ChartLine, Offset(0f, base), Offset(size.width, base), strokeWidth = 1.dp.toPx())
+            if (monthlyTarget > 0.0) {
+                val y = (plotTop + plotHeight * (1f - (monthlyTarget / scaleMax).toFloat())).toPx()
                 drawLine(
-                    color = grid,
+                    color = TargetLine,
                     start = Offset(0f, y),
                     end = Offset(size.width, y),
-                    strokeWidth = 1.dp.toPx()
+                    strokeWidth = 1.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
                 )
             }
-
-            if (targetCap > 0.0) {
-                val capY = topPad + chartH * (1f - (targetCap / maxVal).toFloat().coerceIn(0f, 1f))
-                drawLine(
-                    color = targetColor.copy(alpha = 0.72f),
-                    start = Offset(0f, capY),
-                    end = Offset(size.width, capY),
-                    strokeWidth = 1.8.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                )
-            }
-
-            if (series.isEmpty()) return@Canvas
-
-            val points = series.mapIndexed { idx, p ->
-                val x = idx * stepX
-                val y = topPad + chartH * (1f - (p.cumulativeAmount / maxVal).toFloat().coerceIn(0f, 1f))
-                Offset(x, y)
-            }
-
-            val linePath = Path().apply {
-                moveTo(points.first().x, points.first().y)
-                for (i in 1 until points.size) {
-                    val prev = points[i - 1]
-                    val curr = points[i]
-                    val controlX = (prev.x + curr.x) / 2f
-                    cubicTo(controlX, prev.y, controlX, curr.y, curr.x, curr.y)
-                }
-            }
-
-            val fillPath = Path().apply {
-                addPath(linePath)
-                lineTo(points.last().x, topPad + chartH)
-                lineTo(points.first().x, topPad + chartH)
-                close()
-            }
-
-            // Smooth left-to-right animated clip reveal
-            clipRect(right = size.width * drawProgress.value) {
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(lineColor.copy(alpha = 0.24f), lineColor.copy(alpha = 0.02f)),
-                        startY = topPad,
-                        endY = topPad + chartH
-                    )
-                )
-                drawPath(
-                    path = linePath,
-                    color = lineColor.copy(alpha = 0.18f),
-                    style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
-                )
-                drawPath(
-                    path = linePath,
-                    color = lineColor,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-
-            val selIdx = (selectedMonth - 1).coerceIn(0, points.lastIndex)
-            val selPt = points[selIdx]
-            drawCircle(
-                color = lineColor.copy(alpha = 0.24f),
-                radius = 11.dp.toPx(),
-                center = selPt
-            )
-            drawCircle(
-                color = lineColor,
-                radius = 5.5.dp.toPx(),
-                center = selPt
-            )
-            drawCircle(
-                color = Color.White,
-                radius = 2.6.dp.toPx(),
-                center = selPt
+        }
+        if (monthlyTarget > 0.0 && targetLabel != null) {
+            val y = plotTop + plotHeight * (1f - (monthlyTarget / scaleMax).toFloat())
+            Text(
+                text = targetLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSub,
+                modifier = Modifier
+                    .offset(y = y - 22.dp)
+                    .background(Color.White.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 2.dp)
             )
         }
     }
 }
 
+/**
+ * Running total after each deposit. The scale goes from 0 to the highest total (never to the
+ * goal's price). With 4 points or fewer all labels are shown; otherwise the first, the last
+ * and the one the user taps.
+ */
+@Composable
+fun GrowthLine(
+    points: List<GrowthPoint>,
+    amountLabel: (Double) -> String,
+    dateLabel: (GrowthPoint) -> String,
+    modifier: Modifier = Modifier
+) {
+    if (points.isEmpty()) return
+    val measurer = rememberTextMeasurer()
+    var tapped by remember(points) { mutableStateOf<Int?>(null) }
+    val shown = growthLabelsAlwaysShown(points.size) + listOfNotNull(tapped)
+    val amountStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextMain)
+    val dateStyle = TextStyle(fontSize = 12.sp, color = TextSub)
+    val fill = HomeProgressOrange.copy(alpha = 0.14f)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(200.dp)
+            .testTag("growth_chart")
+            .semantics {
+                contentDescription = "Así crece tu ahorro: de ${amountLabel(points.first().total)} a ${amountLabel(points.last().total)}"
+            }
+            .pointerInput(points) {
+                detectTapGestures { pos ->
+                    val padX = 16.dp.toPx()
+                    val step = if (points.size > 1) (size.width - padX * 2) / (points.size - 1) else 0f
+                    tapped = if (points.size == 1) 0 else ((pos.x - padX) / step).let { Math.round(it) }
+                        .coerceIn(0, points.size - 1)
+                }
+            }
+    ) {
+        val padX = 16.dp.toPx()
+        val top = 40.dp.toPx()
+        val bottom = size.height - 30.dp.toPx()
+        val maxTotal = points.maxOf { it.total }.takeIf { it > 0.0 } ?: 1.0
+        val xs = if (points.size == 1) listOf(size.width / 2f) else points.indices.map {
+            padX + (size.width - padX * 2) * it / (points.size - 1)
+        }
+        val ys = points.map { (bottom - (bottom - top) * (it.total / maxTotal)).toFloat() }
+
+        drawLine(ChartLine, Offset(0f, bottom), Offset(size.width, bottom), strokeWidth = 1.dp.toPx())
+        if (points.size > 1) {
+            val line = Path().apply {
+                moveTo(xs[0], ys[0])
+                for (i in 1 until xs.size) lineTo(xs[i], ys[i])
+            }
+            val area = Path().apply {
+                addPath(line)
+                lineTo(xs.last(), bottom)
+                lineTo(xs.first(), bottom)
+                close()
+            }
+            drawPath(area, fill)
+            drawPath(line, HomeProgressOrange, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
+        }
+        points.indices.forEach { i ->
+            val c = Offset(xs[i], ys[i])
+            val emphasised = i in shown
+            drawCircle(HomeProgressOrange, radius = (if (emphasised) 6 else 4).dp.toPx(), center = c)
+            if (emphasised && i != 0 && i != points.lastIndex) {
+                drawCircle(Color.White, radius = 2.5.dp.toPx(), center = c)
+            }
+        }
+        shown.sorted().forEach { i ->
+            val amount = measurer.measure(amountLabel(points[i].total), amountStyle)
+            val ax = (xs[i] - amount.size.width / 2f).coerceIn(0f, size.width - amount.size.width)
+            val ay = (ys[i] - amount.size.height - 8.dp.toPx()).coerceAtLeast(0f)
+            drawText(amount, topLeft = Offset(ax, ay))
+            val date = measurer.measure(dateLabel(points[i]), dateStyle)
+            val dx = (xs[i] - date.size.width / 2f).coerceIn(0f, size.width - date.size.width)
+            drawText(date, topLeft = Offset(dx, bottom + 8.dp.toPx()))
+        }
+    }
+}

@@ -125,38 +125,6 @@ fun StaggeredReveal(
 
 
 /**
- * Subtle atmospheric radial glow backdrop behind the dark obsidian cockpit.
- */
-@Composable
-fun Modifier.ambientCockpitGlow(): Modifier = composed {
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val base = MaterialTheme.colorScheme.background
-    this.drawBehind {
-        drawRect(color = base)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primary.copy(alpha = 0.12f), Color.Transparent),
-                center = Offset(size.width * 0.88f, size.height * 0.08f),
-                radius = size.maxDimension * 0.58f
-            ),
-            radius = size.maxDimension * 0.58f,
-            center = Offset(size.width * 0.88f, size.height * 0.08f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primary.copy(alpha = 0.06f), Color.Transparent),
-                center = Offset(size.width * 0.10f, size.height * 0.58f),
-                radius = size.maxDimension * 0.52f
-            ),
-            radius = size.maxDimension * 0.52f,
-            center = Offset(size.width * 0.10f, size.height * 0.58f)
-        )
-    }
-}
-
-
-/**
  * Signature floating glass-dark motorsport navigation dock with a sliding pill indicator
  * and a dedicated quick-add action button.
  */

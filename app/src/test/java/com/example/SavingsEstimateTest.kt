@@ -6,7 +6,7 @@ import com.example.data.computeSavingsEstimate
 import com.example.data.formatCurrency
 import com.example.data.formatPercentOneDecimal
 import com.example.data.monthsInclusive
-import com.example.ui.screens.relativeDepositDate
+import com.example.data.relativeDepositDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
