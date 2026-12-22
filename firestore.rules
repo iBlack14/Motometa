@@ -37,7 +37,8 @@ service cloud.firestore {
     }
 
     function isValidCurrency(currency) {
-      return currency in ['USD', 'MXN', 'COP', 'EUR', 'ARS', 'CLP', 'PEN'];
+      // 'OTHER' = the user's own currency; its symbol goes in currencySymbol
+      return currency in ['USD', 'MXN', 'COP', 'EUR', 'ARS', 'CLP', 'PEN', 'OTHER'];
     }
 
     function isValidPaymentAccountType(type) {
@@ -53,6 +54,7 @@ service cloud.firestore {
              data.monthlyTarget <= 100000000 &&
              data.currencyCode is string &&
              isValidCurrency(data.currencyCode) &&
+             (!('currencySymbol' in data) || (data.currencySymbol is string && data.currencySymbol.size() <= 4)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -114,6 +116,7 @@ service cloud.firestore {
              (!('interbankCode' in data) || (data.interbankCode is string && data.interbankCode.size() <= 60)) &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 180)) &&
              (!('qrBase64' in data) || (data.qrBase64 is string && data.qrBase64.size() <= 160000)) &&
+             (!('currencySymbol' in data) || (data.currencySymbol is string && data.currencySymbol.size() <= 4)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -126,7 +129,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'monthlyTarget', 'currencyCode', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'monthlyTarget', 'currencyCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'monthlyTarget', 'currencyCode', 'currencySymbol', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
@@ -134,7 +137,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['monthlyTarget', 'currencyCode', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['monthlyTarget', 'currencyCode', 'currencySymbol', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -215,7 +218,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(accountId) &&
                          incoming().keys().hasAll(['userId', 'type', 'label', 'currencyCode', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'type', 'label', 'holderName', 'accountNumber', 'interbankCode', 'currencyCode', 'notes', 'qrBase64', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'type', 'label', 'holderName', 'accountNumber', 'interbankCode', 'currencyCode', 'currencySymbol', 'notes', 'qrBase64', 'createdAt', 'updatedAt']) &&
                          isValidPaymentAccount(incoming());
 
         allow update: if isOwner(userId) &&
@@ -223,7 +226,7 @@ service cloud.firestore {
                          isValidPaymentAccount(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'label', 'holderName', 'accountNumber', 'interbankCode', 'currencyCode', 'notes', 'qrBase64', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'label', 'holderName', 'accountNumber', 'interbankCode', 'currencyCode', 'currencySymbol', 'notes', 'qrBase64', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(accountId);
       }

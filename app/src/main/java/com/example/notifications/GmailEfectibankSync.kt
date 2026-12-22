@@ -65,6 +65,23 @@ object GmailEfectibankSync {
             .apply()
     }
 
+    /**
+     * "Por Gmail" off: forgets the Gmail read access kept by the app and stops syncing.
+     * It never touches the MotoMeta session or the Google sign-in.
+     */
+    fun unlink(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LINKED, false)
+            .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_CODE_VERIFIER)
+            .apply()
+    }
+
+    /** Where the user can remove the Gmail permission from their Google account. */
+    const val GOOGLE_ACCOUNT_CONNECTIONS_URL = "https://myaccount.google.com/connections"
+
     private fun getSavedRefreshToken(context: Context): String? =
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

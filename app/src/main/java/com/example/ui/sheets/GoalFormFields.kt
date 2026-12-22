@@ -99,7 +99,8 @@ fun GoalTextField(
     showCounterWhileTyping: Boolean = false,
     imeAction: ImeAction = if (singleLine) ImeAction.Next else ImeAction.Default,
     contentDescription: String = placeholder,
-    fieldTag: String = ""
+    fieldTag: String = "",
+    keyboardOptions: KeyboardOptions? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -114,7 +115,7 @@ fun GoalTextField(
             textStyle = FieldTextStyle,
             cursorBrush = SolidColor(HomeActionBlue),
             interactionSource = interaction,
-            keyboardOptions = KeyboardOptions(
+            keyboardOptions = keyboardOptions ?: KeyboardOptions(
                 capitalization = KeyboardCapitalization.Sentences,
                 imeAction = imeAction
             ),
@@ -178,7 +179,6 @@ fun AmountCard(
     val symbolInteraction = remember { MutableInteractionSource() }
     val amountFocused by amountInteraction.collectIsFocusedAsState()
     val symbolFocused by symbolInteraction.collectIsFocusedAsState()
-    val choice = GoalCurrencyChoice.fromCode(currencyCode)
 
     Column(
         modifier = modifier
@@ -196,102 +196,137 @@ fun AmountCard(
                 color = TextMain,
                 modifier = Modifier.weight(1f)
             )
-            Row(
-                modifier = Modifier.clip(CircleShape).background(HomeChipTint).padding(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GoalCurrencyChoice.entries.forEach { option ->
-                    val selected = option == choice
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .widthIn(min = 40.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) HomeActionBlue else Color.Transparent)
-                            .clickable(role = Role.RadioButton, onClickLabel = "Moneda ${option.label}") {
-                                onCurrencyChange(option.code)
-                            }
-                            .padding(horizontal = 8.dp)
-                            .testTag("currency_${option.name}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            option.label,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (selected) Color.White else TextMain,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+            CurrencyPills(currencyCode = currencyCode, onCurrencyChange = onCurrencyChange)
+        }
+        BigAmountRow(
+            amount = amount,
+            onAmountChange = onAmountChange,
+            currencyCode = currencyCode,
+            customSymbol = customSymbol,
+            onCustomSymbolChange = onCustomSymbolChange,
+            amountInteraction = amountInteraction,
+            symbolInteraction = symbolInteraction,
+            amountDescription = "Monto que necesitas",
+            amountTag = "goal_amount_input"
+        )
+    }
+}
+
+/** S/ · $ · € · Otra. The selected one is blue with white text. */
+@Composable
+fun CurrencyPills(currencyCode: String, onCurrencyChange: (String) -> Unit, modifier: Modifier = Modifier, tagPrefix: String = "currency_") {
+    val choice = GoalCurrencyChoice.fromCode(currencyCode)
+    Row(
+        modifier = modifier.clip(CircleShape).background(HomeChipTint).padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        GoalCurrencyChoice.entries.forEach { option ->
+            val selected = option == choice
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .widthIn(min = 40.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) HomeActionBlue else Color.Transparent)
+                    .clickable(role = Role.RadioButton, onClickLabel = "Moneda ${option.label}") {
+                        onCurrencyChange(option.code)
                     }
-                }
+                    .padding(horizontal = 8.dp)
+                    .testTag("$tagPrefix${option.name}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    option.label,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (selected) Color.White else TextMain,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
+    }
+}
 
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val symbolText = if (choice == GoalCurrencyChoice.OTHER) customSymbol else choice.label
-            // Shrink the font so the whole number always fits (never cut).
-            val measurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            val available = with(density) { maxWidth.toPx() }
-            val shown = amount.text.ifEmpty { "0" }
-            val fontSize = remember(shown, symbolText, available) {
-                var size = 36f
-                while (size > 16f) {
-                    val style = TextStyle(fontSize = size.sp, fontWeight = FontWeight.Bold)
-                    val width = measurer.measure("$symbolText  $shown", style).size.width
-                    if (width <= available * 0.94f) break
-                    size -= 1f
-                }
-                size
+/** Blue symbol (editable when "Otra") + big amount with live commas; the font shrinks so it always fits. */
+@Composable
+fun BigAmountRow(
+    amount: AmountText,
+    onAmountChange: (AmountText) -> Unit,
+    currencyCode: String,
+    customSymbol: String,
+    onCustomSymbolChange: (String) -> Unit,
+    amountInteraction: MutableInteractionSource,
+    symbolInteraction: MutableInteractionSource,
+    amountDescription: String,
+    amountTag: String,
+    maxFontSize: Float = 36f,
+    imeAction: ImeAction = ImeAction.Next,
+    symbolEditable: Boolean = true
+) {
+    val choice = GoalCurrencyChoice.fromCode(currencyCode)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val symbolText = if (choice == GoalCurrencyChoice.OTHER) customSymbol else choice.label
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val available = with(density) { maxWidth.toPx() }
+        val shown = amount.text.ifEmpty { "0" }
+        val fontSize = remember(shown, symbolText, available, maxFontSize) {
+            var size = maxFontSize
+            while (size > 16f) {
+                val style = TextStyle(fontSize = size.sp, fontWeight = FontWeight.Bold)
+                val width = measurer.measure("$symbolText  $shown", style).size.width
+                if (width <= available * 0.94f) break
+                size -= 1f
             }
-            val bigStyle = TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (choice == GoalCurrencyChoice.OTHER) {
-                    BasicTextField(
-                        value = customSymbol,
-                        onValueChange = { onCustomSymbolChange(it.replace("\n", "").take(MAX_CUSTOM_SYMBOL_LENGTH)) },
-                        singleLine = true,
-                        textStyle = bigStyle.copy(color = HomeActionBlue),
-                        cursorBrush = SolidColor(HomeActionBlue),
-                        interactionSource = symbolInteraction,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
-                        modifier = Modifier
-                            .width(symbolFieldWidth(customSymbol, bigStyle))
-                            .semantics { contentDescription = "Símbolo de tu moneda, máximo 4 caracteres" }
-                            .testTag("custom_symbol_input"),
-                        decorationBox = { inner ->
-                            Box {
-                                if (customSymbol.isEmpty()) Text("Bs", style = bigStyle.copy(color = HomeActionBlue.copy(alpha = 0.35f)))
-                                inner()
-                            }
-                        }
-                    )
-                } else {
-                    Text(symbolText, style = bigStyle.copy(color = HomeActionBlue))
-                }
-                Box(Modifier.width(10.dp))
+            size
+        }
+        val bigStyle = TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (choice == GoalCurrencyChoice.OTHER && symbolEditable) {
                 BasicTextField(
-                    value = TextFieldValue(amount.text, TextRange(amount.cursor)),
-                    onValueChange = { tfv ->
-                        onAmountChange(reformatAmountInput(amount, tfv.text, tfv.selection.end))
-                    },
+                    value = customSymbol,
+                    onValueChange = { onCustomSymbolChange(it.replace("\n", "").take(MAX_CUSTOM_SYMBOL_LENGTH)) },
                     singleLine = true,
-                    textStyle = bigStyle.copy(color = TextMain),
+                    textStyle = bigStyle.copy(color = HomeActionBlue),
                     cursorBrush = SolidColor(HomeActionBlue),
-                    interactionSource = amountInteraction,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    interactionSource = symbolInteraction,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
                     modifier = Modifier
-                        .weight(1f)
-                        .semantics { contentDescription = "Monto que necesitas" }
-                        .testTag("goal_amount_input"),
+                        .width(symbolFieldWidth(customSymbol, bigStyle))
+                        .semantics { contentDescription = "Símbolo de tu moneda, máximo 4 caracteres" }
+                        .testTag("custom_symbol_input"),
                     decorationBox = { inner ->
                         Box {
-                            if (amount.text.isEmpty()) Text("0", style = bigStyle.copy(color = TextSub))
+                            if (customSymbol.isEmpty()) Text("Bs", style = bigStyle.copy(color = HomeActionBlue.copy(alpha = 0.35f)))
                             inner()
                         }
                     }
                 )
+            } else {
+                Text(symbolText, style = bigStyle.copy(color = HomeActionBlue))
             }
+            Box(Modifier.width(10.dp))
+            BasicTextField(
+                value = TextFieldValue(amount.text, TextRange(amount.cursor)),
+                onValueChange = { tfv ->
+                    onAmountChange(reformatAmountInput(amount, tfv.text, tfv.selection.end))
+                },
+                singleLine = true,
+                textStyle = bigStyle.copy(color = TextMain),
+                cursorBrush = SolidColor(HomeActionBlue),
+                interactionSource = amountInteraction,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = imeAction),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = amountDescription }
+                    .testTag(amountTag),
+                decorationBox = { inner ->
+                    Box {
+                        if (amount.text.isEmpty()) Text("0", style = bigStyle.copy(color = TextSub))
+                        inner()
+                    }
+                }
+            )
         }
     }
 }

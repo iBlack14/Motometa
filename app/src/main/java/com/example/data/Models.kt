@@ -51,9 +51,13 @@ data class UserProfile(
     val userId: String = "",
     val monthlyTarget: Double = 500.0,
     val currencyCode: String = CurrencyOption.PEN.code,
+    /** Only used when [currencyCode] is "OTHER": the user's own symbol (max 4). */
+    val currencySymbol: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val money: Money get() = Money.of(currencyCode, currencySymbol)
+
     val createdAtMillis: Long
         get() = createdAt?.toDate()?.time ?: 0L
 
@@ -171,9 +175,13 @@ data class PaymentAccount(
     val currencyCode: String = CurrencyOption.PEN.code,
     val notes: String = "",
     val qrBase64: String = "",
+    /** Only used when [currencyCode] is "OTHER". */
+    val currencySymbol: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val money: Money get() = Money.of(currencyCode, currencySymbol)
+
     val typeEnum: PaymentAccountType
         get() = PaymentAccountType.fromRaw(type)
 
@@ -226,7 +234,6 @@ fun monthFullName(month: Int): String =
     SPANISH_MONTHS_FULL.getOrElse(month - 1) { "—" }
 
 fun formatCurrency(amount: Double, currencyCode: String, showDecimals: Boolean = false): String {
-    val currency = CurrencyOption.fromCode(currencyCode)
     val hasDecimals = abs(amount - round(amount)) >= 0.005
     val displayDecimals = showDecimals || hasDecimals
     val nf = NumberFormat.getNumberInstance(Locale.US).apply {
@@ -234,6 +241,9 @@ fun formatCurrency(amount: Double, currencyCode: String, showDecimals: Boolean =
         minimumFractionDigits = if (displayDecimals) 2 else 0
     }
     val formatted = nf.format(amount)
+    // "Otra" as the main currency: the profile's own symbol
+    if (currencyCode == CUSTOM_CURRENCY_CODE) return "${ProfileCurrency.customSymbol.ifBlank { "¤" }} $formatted"
+    val currency = CurrencyOption.fromCode(currencyCode)
     return when (currency.code) {
         "EUR" -> "$formatted ${currency.symbol}"
         "PEN" -> "${currency.symbol} $formatted"
@@ -336,8 +346,12 @@ data class Money(val code: String, val symbol: String) {
     val isCustom: Boolean get() = code == CUSTOM_CURRENCY_CODE
 
     companion object {
+        /** A blank custom symbol means "the profile's own symbol". */
         fun of(code: String, customSymbol: String = ""): Money =
-            if (code == CUSTOM_CURRENCY_CODE) Money(CUSTOM_CURRENCY_CODE, customSymbol.trim().take(MAX_CUSTOM_SYMBOL_LENGTH))
+            if (code == CUSTOM_CURRENCY_CODE) Money(
+                CUSTOM_CURRENCY_CODE,
+                customSymbol.trim().ifBlank { ProfileCurrency.customSymbol }.take(MAX_CUSTOM_SYMBOL_LENGTH)
+            )
             else CurrencyOption.fromCode(code).let { Money(it.code, it.symbol) }
     }
 }
@@ -369,3 +383,20 @@ fun totalsByCurrency(goals: List<SavingsGoal>, defaultCode: String): List<Curren
     goals.groupBy { it.money(defaultCode) }
         .map { (money, list) -> CurrencyTotal(money, list.sumOf { it.savedAmount }, list.sumOf { it.targetAmount }, list.size) }
         .sortedWith(compareByDescending<CurrencyTotal> { it.money.code == defaultCode && !it.money.isCustom }.thenByDescending { it.goalsCount })
+
+/**
+ * The profile's own symbol when its main currency is "Otra". Set by the ViewModel whenever the
+ * profile loads, so every amount shown in the main currency uses it.
+ */
+object ProfileCurrency {
+    @Volatile var customSymbol: String = ""
+}
+
+/** "soles", "dólares", "euros" or the custom symbol, for texts like "Timmy, en soles". */
+fun Money.spokenName(): String = when (code) {
+    "PEN" -> "soles"
+    "USD" -> "dólares"
+    "EUR" -> "euros"
+    CUSTOM_CURRENCY_CODE -> symbol.ifBlank { "otra moneda" }
+    else -> CurrencyOption.fromCode(code).labelEs.substringAfter("• ").lowercase()
+}

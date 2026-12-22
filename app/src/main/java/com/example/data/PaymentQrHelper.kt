@@ -23,7 +23,7 @@ import kotlin.math.max
  */
 object PaymentQrHelper {
     private const val SHARED_DIR = "shared_qr"
-    private const val MAX_QR_DIM = 720
+    private const val MAX_QR_DIM = 1000
     private const val MAX_BASE64_LENGTH = 155_000
 
     suspend fun encodeQrFromUri(
@@ -50,21 +50,24 @@ object PaymentQrHelper {
             canvas.drawColor(android.graphics.Color.WHITE)
             canvas.drawBitmap(scaled, 0f, 0f, null)
 
-            var quality = 86
-            var encoded: String
-            do {
+            // A QR is black and white: PNG keeps its edges perfectly sharp and is usually small.
+            // Only when it does not fit, fall back to a high-quality JPEG (never below 75).
+            fun encode(bmp: Bitmap, format: Bitmap.CompressFormat, quality: Int): String {
                 val baos = ByteArrayOutputStream()
-                rgbBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-                encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                quality -= 10
-            } while (encoded.length > MAX_BASE64_LENGTH && quality >= 30)
-
-            // Last-resort shrink if still over limit
+                bmp.compress(format, quality, baos)
+                return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            }
+            var encoded = encode(rgbBitmap, Bitmap.CompressFormat.PNG, 100)
+            var quality = 92
+            while (encoded.length > MAX_BASE64_LENGTH && quality >= 75) {
+                encoded = encode(rgbBitmap, Bitmap.CompressFormat.JPEG, quality)
+                quality -= 6
+            }
+            // Last resort: a smaller (still scannable) image
             if (encoded.length > MAX_BASE64_LENGTH) {
-                val smaller = scaleDown(rgbBitmap, 480)
-                val baos = ByteArrayOutputStream()
-                smaller.compress(Bitmap.CompressFormat.JPEG, 70, baos)
-                encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                val smaller = scaleDown(rgbBitmap, 640)
+                encoded = encode(smaller, Bitmap.CompressFormat.PNG, 100)
+                if (encoded.length > MAX_BASE64_LENGTH) encoded = encode(smaller, Bitmap.CompressFormat.JPEG, 85)
                 if (smaller !== rgbBitmap) smaller.recycle()
             }
 
@@ -85,21 +88,17 @@ object PaymentQrHelper {
     fun decodeQrBitmap(base64: String): Bitmap? = PhotoStorage.decodeBase64ToBitmap(base64)
 
     fun buildShareText(account: PaymentAccount): String = buildString {
-        val currency = CurrencyOption.fromCode(account.currencyCode)
-        append("💳 ").append(account.label.ifBlank { account.typeEnum.defaultLabel })
-        append(" (").append(currency.shortLabelEs).append(")")
+        append(account.displayName())
+        append(" (").append(account.money.spokenName()).append(")")
         if (account.holderName.isNotBlank()) {
             append("\nTitular: ").append(account.holderName.trim())
         }
-        if (account.accountNumber.isNotBlank()) {
-            val numberLabel = when (account.typeEnum) {
-                PaymentAccountType.YAPE, PaymentAccountType.PLIN -> "Número"
-                else -> "N° de cuenta"
-            }
-            append("\n").append(numberLabel).append(": ").append(account.accountNumber.trim())
+        val number = displayAccountNumber(account)
+        if (number.isNotBlank()) {
+            append("\n").append(if (account.typeEnum.isPhoneWallet) "Celular" else "Cuenta").append(": ").append(number)
         }
         if (account.interbankCode.isNotBlank()) {
-            append("\nCCI / Interbancario: ").append(account.interbankCode.trim())
+            append("\nCCI: ").append(account.interbankCode.trim())
         }
         if (account.notes.isNotBlank()) {
             append("\nNota: ").append(account.notes.trim())
@@ -128,9 +127,9 @@ object PaymentQrHelper {
                 if (bitmap != null) {
                     val dir = File(context.cacheDir, SHARED_DIR).apply { mkdirs() }
                     val safeId = account.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "qr" }
-                    val file = File(dir, "motometa_qr_$safeId.jpg")
+                    val file = File(dir, "motometa_qr_$safeId.png")
                     FileOutputStream(file).use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                     }
                     bitmap.recycle()
                     FileProvider.getUriForFile(
@@ -143,7 +142,7 @@ object PaymentQrHelper {
 
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 if (qrUri != null) {
-                    type = "image/jpeg"
+                    type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, qrUri)
                     putExtra(Intent.EXTRA_TEXT, text)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -153,7 +152,7 @@ object PaymentQrHelper {
                     putExtra(Intent.EXTRA_TEXT, text)
                 }
             }
-            val chooser = Intent.createChooser(sendIntent, "Compartir ${account.label}").apply {
+            val chooser = Intent.createChooser(sendIntent, "Compartir ${account.displayName()}").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             withContext(Dispatchers.Main) {

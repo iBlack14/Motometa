@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import com.example.data.ProfileCurrency
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -75,7 +76,7 @@ data class MotoMetaDashboardSnapshot(
 ) {
     /** Totals of goals in a currency other than the profile's (shown apart, never added). */
     val otherCurrencyTotals: List<CurrencyTotal>
-        get() = goalTotals.filter { it.money != Money.of(profile.currencyCode) }
+        get() = goalTotals.filter { it.money != profile.money }
 }
 
 class MotoMetaViewModel(
@@ -188,7 +189,9 @@ class MotoMetaViewModel(
 
         // Amounts in different currencies are never added together: every total below uses only
         // the goals (and their deposits) in the profile's currency. Other currencies are listed apart.
-        val primaryMoney = Money.of(profile.currencyCode)
+        // Must be set before any Money/format call so "Otra" shows the profile's own symbol
+        ProfileCurrency.customSymbol = profile.currencySymbol
+        val primaryMoney = profile.money
         val primaryGoals = goals.filter { it.money(profile.currencyCode) == primaryMoney }
         val goalById = goals.associateBy { it.id }
         val primaryDeposits = deposits.filter { dep ->
@@ -300,11 +303,35 @@ class MotoMetaViewModel(
         _selectedMonth.value = month.coerceIn(1, 12)
     }
 
-    fun savePreferences(monthlyTarget: Double, currencyCode: String, onSuccess: () -> Unit = {}) {
-        runMutation("Preferencias actualizadas") {
-            repository.saveUserPreferences(monthlyTarget, currencyCode).also {
-                if (it.isSuccess) onSuccess()
-            }
+    /** Changes only the name shown in the app (Firebase account display name). */
+    fun updateDisplayName(name: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val result = repository.updateDisplayName(name)
+            result.onFailure { _messages.tryEmit("No se pudo guardar tu nombre.") }
+            onResult(result.isSuccess)
+        }
+    }
+
+    /** Auto-save of the monthly target (Perfil). No toast: the screen shows "Guardado" itself. */
+    fun saveMonthlyTarget(profile: UserProfile, monthlyTarget: Double, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val result = repository.saveUserPreferences(monthlyTarget, profile.currencyCode, profile.currencySymbol)
+            onResult(result.isSuccess)
+        }
+    }
+
+    /**
+     * Changes the main currency. Amounts are never converted: goals saved without their own
+     * currency first get the current one written on them, so they keep showing the same money.
+     */
+    fun changeMainCurrency(profile: UserProfile, currencyCode: String, currencySymbol: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val result = repository.pinLegacyGoalsCurrency(profile.currencyCode, profile.currencySymbol)
+                .mapCatching {
+                    repository.saveUserPreferences(profile.monthlyTarget, currencyCode, currencySymbol).getOrThrow()
+                }
+            result.onFailure { err -> _messages.tryEmit(err.message ?: "No se pudo cambiar la moneda.") }
+            onResult(result.isSuccess)
         }
     }
 
@@ -496,6 +523,7 @@ class MotoMetaViewModel(
         currencyCode: String,
         notes: String,
         qrBase64: String,
+        currencySymbol: String = "",
         onSuccess: () -> Unit = {}
     ) {
         val message = if (existingId == null) "Cuenta guardada" else "Cuenta actualizada"
@@ -509,7 +537,8 @@ class MotoMetaViewModel(
                 interbankCode = interbankCode,
                 currencyCode = currencyCode,
                 notes = notes,
-                qrBase64 = qrBase64
+                qrBase64 = qrBase64,
+                currencySymbol = currencySymbol
             ).also { if (it.isSuccess) onSuccess() }
         }
     }

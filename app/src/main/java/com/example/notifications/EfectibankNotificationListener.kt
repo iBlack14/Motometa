@@ -76,16 +76,43 @@ object EfectibankPaymentBus {
         return false
     }
 
+    /** Android-level access ("Acceso a notificaciones" in Ajustes). Only the user can grant or remove it. */
     fun isListenerEnabled(context: Context): Boolean {
         return NotificationManagerCompat.getEnabledListenerPackages(context)
             .contains(context.packageName)
     }
+
+    private const val KEY_READ_NOTIFICATIONS = "read_notifications"
+
+    /**
+     * The app's own switch "Por notificaciones". Turning it off stops reading right away, even
+     * while Android still grants the access. People who had already given access before this
+     * switch existed keep it on (it is never turned off without telling them).
+     */
+    fun isReadingNotifications(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_READ_NOTIFICATIONS)) return isListenerEnabled(context)
+        return prefs.getBoolean(KEY_READ_NOTIFICATIONS, false)
+    }
+
+    fun setReadingNotifications(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_READ_NOTIFICATIONS, on)
+            .apply()
+    }
+
+    /** The switch is shown on only when the app reads AND Android really grants the access. */
+    fun isNotificationDetectionOn(context: Context): Boolean =
+        isReadingNotifications(context) && isListenerEnabled(context)
 }
 
 class EfectibankNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        // The user turned "Por notificaciones" off in the app: stop reading immediately
+        if (!EfectibankPaymentBus.isReadingNotifications(applicationContext)) return
         if (sbn.packageName != GMAIL_PACKAGE) return
 
         val extras = sbn.notification?.extras ?: return

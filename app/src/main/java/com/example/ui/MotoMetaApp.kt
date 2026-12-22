@@ -90,8 +90,8 @@ import com.example.ui.sheets.GoalFormScreen
 import com.example.data.formatMoney
 import com.example.data.money
 import com.example.ui.sheets.MotorcycleEditorSheet
-import com.example.ui.sheets.PaymentAccountsSheet
-import com.example.ui.sheets.ProfileSettingsSheet
+import com.example.ui.sheets.AccountsScreen
+import com.example.ui.sheets.ProfileScreen
 import com.example.ui.viewmodel.MotoMetaViewModel
 import com.example.ui.components.GoalPhotoRevision
 import com.example.ui.theme.HomeBackground
@@ -699,38 +699,29 @@ fun MotoMetaApp(
                                 }
 
                                 if (showProfileSheet) {
-                                    val isGoogleAccount = remember(currentUser) {
-                                        currentUser.providerData.any { it.providerId == "google.com" }
-                                    }
-                                    ProfileSettingsSheet(
+                                    ProfileScreen(
                                         userId = currentUserId,
                                         userEmail = currentUser.email,
                                         userName = currentUser.displayName,
                                         userPhotoUrl = currentUser.photoUrl?.toString(),
-                                        isGoogleAccount = isGoogleAccount,
                                         profile = snapshot.profile,
                                         motorcycle = snapshot.motorcycle,
-                                        totalSaved = snapshot.totalSaved,
-                                        primaryTargetPrice = snapshot.primaryTargetPrice,
-                                        goalsCount = snapshot.goals.size,
-                                        depositsCount = snapshot.deposits.size,
-                                        paymentAccountsCount = paymentAccounts.size,
-                                        photoRevision = photoRevision,
-                                        isSaving = isSaving,
+                                        remainingToGoals = (snapshot.homeTarget - snapshot.homeSaved).coerceAtLeast(0.0),
+                                        hasGoals = snapshot.homeTarget > 0.0,
                                         onDismiss = { showProfileSheet = false },
-                                        onSavePreferences = { monthly, currency ->
-                                            viewModel.savePreferences(monthly, currency) {
-                                                showProfileSheet = false
-                                            }
+                                        onSaveMonthlyTarget = { value, done ->
+                                            viewModel.saveMonthlyTarget(snapshot.profile, value, done)
                                         },
+                                        onChangeCurrency = { code, symbol, done ->
+                                            viewModel.changeMainCurrency(snapshot.profile, code, symbol, done)
+                                        },
+                                        onSaveName = viewModel::updateDisplayName,
                                         onEditMotorcycle = {
                                             showProfileSheet = false
                                             showMotoSheet = true
                                         },
-                                        onOpenPaymentAccounts = {
-                                            showProfileSheet = false
-                                            showPaymentAccountsSheet = true
-                                        },
+                                        // Accounts open on top of the profile: closing them goes back to it
+                                        onOpenAccounts = { showPaymentAccountsSheet = true },
                                         onSignOut = {
                                             showProfileSheet = false
                                             onSignOut()
@@ -739,23 +730,24 @@ fun MotoMetaApp(
                                 }
 
                                 if (showPaymentAccountsSheet) {
-                                    PaymentAccountsSheet(
+                                    AccountsScreen(
                                         accounts = paymentAccounts,
-                                        userId = currentUserId,
-                                        defaultCurrencyCode = snapshot.profile.currencyCode,
                                         isSaving = isSaving,
+                                        defaultCurrencyCode = snapshot.profile.currencyCode,
+                                        defaultCurrencySymbol = snapshot.profile.currencySymbol,
                                         onDismiss = { showPaymentAccountsSheet = false },
-                                        onSaveAccount = { id, type, label, holder, number, interbank, currency, notes, qr, onSuccess ->
+                                        onSaveAccount = { existing, r, onSuccess ->
                                             viewModel.savePaymentAccount(
-                                                existingId = id,
-                                                type = type,
-                                                label = label,
-                                                holderName = holder,
-                                                accountNumber = number,
-                                                interbankCode = interbank,
-                                                currencyCode = currency,
-                                                notes = notes,
-                                                qrBase64 = qr,
+                                                existingId = existing?.id,
+                                                type = r.type,
+                                                label = r.label,
+                                                holderName = r.holderName,
+                                                accountNumber = r.accountNumber,
+                                                interbankCode = r.interbankCode,
+                                                currencyCode = r.currencyCode,
+                                                notes = r.notes,
+                                                qrBase64 = r.qrBase64,
+                                                currencySymbol = r.currencySymbol,
                                                 onSuccess = onSuccess
                                             )
                                         },

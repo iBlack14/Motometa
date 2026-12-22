@@ -149,9 +149,25 @@ class MotoMetaRepository(
         }
     }
 
+    suspend fun updateDisplayName(name: String): Result<Unit> = runCatching {
+        val user = auth.currentUser ?: throw IllegalStateException("Sesión no válida.")
+        val clean = name.trim().take(40)
+        require(clean.isNotBlank()) { "Escribe tu nombre." }
+        user.updateProfile(
+            com.google.firebase.auth.UserProfileChangeRequest.Builder().setDisplayName(clean).build()
+        ).await()
+        Unit
+    }
+
+    /**
+     * Saves the monthly target and the main currency. `currencySymbol` is only written when it is
+     * needed ("Otra", or a symbol was saved before), so profiles in S/, $ or € keep working with
+     * the rules that do not know that field yet.
+     */
     suspend fun saveUserPreferences(
         monthlyTarget: Double,
-        currencyCode: String
+        currencyCode: String,
+        currencySymbol: String = ""
     ): Result<Unit> = runMutation(
         operationType = OperationType.UPDATE,
         pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}" }
@@ -160,28 +176,59 @@ class MotoMetaRepository(
         require(monthlyTarget > 0.0 && monthlyTarget <= MAX_AMOUNT) {
             "La meta mensual debe ser mayor a 0."
         }
-        val validCurrency = CurrencyOption.fromCode(currencyCode).code
+        val validCurrency = cleanCurrencyCode(currencyCode)
+        val validSymbol = cleanCurrencySymbol(validCurrency, currencySymbol)
+        require(validCurrency != CUSTOM_CURRENCY_CODE || validSymbol.isNotBlank()) { "Escribe el símbolo de tu moneda." }
         val ref = userDoc(uid)
         val snap = ref.get().await()
+        val writeSymbol = validCurrency == CUSTOM_CURRENCY_CODE || snap.contains("currencySymbol")
         if (snap.exists()) {
-            ref.update(
-                mapOf(
-                    "monthlyTarget" to monthlyTarget,
-                    "currencyCode" to validCurrency,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val fields = mutableMapOf<String, Any>(
+                "monthlyTarget" to monthlyTarget,
+                "currencyCode" to validCurrency,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (writeSymbol) fields["currencySymbol"] = validSymbol
+            ref.update(fields).await()
         } else {
-            ref.set(
+            val fields = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "monthlyTarget" to monthlyTarget,
+                "currencyCode" to validCurrency,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (writeSymbol) fields["currencySymbol"] = validSymbol
+            ref.set(fields).await()
+        }
+    }
+
+    /**
+     * Before the main currency changes: goals saved without their own currency follow the main
+     * one, so they get the current currency written on them and keep showing the same money.
+     */
+    suspend fun pinLegacyGoalsCurrency(currencyCode: String, currencySymbol: String): Result<Unit> = runMutation(
+        operationType = OperationType.UPDATE,
+        pathProvider = { "users/${auth.currentUser?.uid ?: "unauthenticated"}/goals" }
+    ) {
+        val uid = requireUserId()
+        val code = cleanCurrencyCode(currencyCode)
+        val symbol = cleanCurrencySymbol(code, currencySymbol)
+        val legacy = goalsCol(uid).get().await().documents
+            .filter { (it.getString("currencyCode") ?: "").isBlank() }
+        if (legacy.isEmpty()) return@runMutation
+        val batch = db.batch()
+        legacy.forEach { doc ->
+            batch.update(
+                doc.reference,
                 mapOf(
-                    "userId" to uid,
-                    "monthlyTarget" to monthlyTarget,
-                    "currencyCode" to validCurrency,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "currencyCode" to code,
+                    "currencySymbol" to symbol,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
         }
+        batch.commit().await()
     }
 
     suspend fun updateUserCurrency(currencyCode: String): Result<Unit> = runMutation(
@@ -587,7 +634,8 @@ class MotoMetaRepository(
         interbankCode: String,
         currencyCode: String,
         notes: String,
-        qrBase64: String
+        qrBase64: String,
+        currencySymbol: String = ""
     ): Result<Unit> = runMutation(
         operationType = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
         pathProvider = {
@@ -601,7 +649,9 @@ class MotoMetaRepository(
         val cleanHolder = holderName.trim().take(80)
         val cleanNumber = accountNumber.trim().take(60)
         val cleanInterbank = interbankCode.trim().take(60)
-        val cleanCurrency = CurrencyOption.fromCode(currencyCode).code
+        val cleanCurrency = cleanCurrencyCode(currencyCode)
+        val cleanSymbol = cleanCurrencySymbol(cleanCurrency, currencySymbol)
+        require(cleanCurrency != CUSTOM_CURRENCY_CODE || cleanSymbol.isNotBlank()) { "Escribe el símbolo de la moneda." }
         val cleanNotes = notes.trim().take(180)
         val cleanQr = qrBase64.trim()
         require(cleanNumber.isNotBlank() || cleanInterbank.isNotBlank() || cleanQr.isNotBlank()) {
@@ -611,10 +661,13 @@ class MotoMetaRepository(
             "La imagen QR es demasiado pesada."
         }
 
+        // Only "Otra" needs the symbol field; other accounts keep the shape the old rules accept.
+        val symbolField: Map<String, Any> =
+            if (cleanCurrency == CUSTOM_CURRENCY_CODE) mapOf("currencySymbol" to cleanSymbol) else emptyMap()
         if (existingId.isNullOrBlank()) {
             val docRef = paymentAccountsCol(uid).document()
             docRef.set(
-                mapOf(
+                symbolField + mapOf(
                     "userId" to uid,
                     "type" to type.name,
                     "label" to cleanLabel,
@@ -630,8 +683,9 @@ class MotoMetaRepository(
             ).await()
         } else {
             val docRef = paymentAccountsCol(uid).document(existingId)
+            val hadSymbol = docRef.get().await().contains("currencySymbol")
             docRef.update(
-                mapOf(
+                (if (hadSymbol) mapOf<String, Any>("currencySymbol" to cleanSymbol) else symbolField) + mapOf(
                     "type" to type.name,
                     "label" to cleanLabel,
                     "holderName" to cleanHolder,

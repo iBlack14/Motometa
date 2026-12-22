@@ -105,6 +105,14 @@ object PhotoStorage {
         return File(dir, "goal_${safeName(goalId)}.jpg")
     }
 
+    /** The profile photo chosen in "Mi perfil" (kept on this phone, like goal photos). */
+    fun getProfilePhotoFile(context: Context, userId: String): File = getGoalPhotoFile(context, "profile_$userId")
+
+    suspend fun commitProfilePhoto(context: Context, userId: String, draft: File): Result<File> =
+        commitGoalPhoto(context, "profile_$userId", draft)
+
+    suspend fun deleteProfilePhoto(context: Context, userId: String) = deleteGoalPhoto(context, "profile_$userId")
+
     /** Empty file in the cache that the camera app can write into (shared through the FileProvider). */
     fun createCameraTargetFile(context: Context): File {
         val dir = File(context.applicationContext.cacheDir, CAMERA_DIR_NAME)

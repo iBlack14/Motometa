@@ -29,16 +29,13 @@ fun handleFirestoreError(
 
     val currentUser = Firebase.auth.currentUser
 
+    // Never log e-mails, account numbers or QR data: only the provider names
     val providerInfoList = currentUser?.providerData?.map { provider ->
-        JSONObject().apply {
-            put("providerId", provider.providerId)
-            put("email", provider.email)
-        }
+        JSONObject().apply { put("providerId", provider.providerId) }
     } ?: emptyList()
 
     val authInfoJson = JSONObject().apply {
         put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
         put("emailVerified", currentUser?.isEmailVerified)
         put("tenantId", currentUser?.tenantId)
         put("providerInfo", JSONArray(providerInfoList))
