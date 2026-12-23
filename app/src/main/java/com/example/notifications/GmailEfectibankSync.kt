@@ -42,7 +42,7 @@ object GmailEfectibankSync {
     private const val KEY_LINKED = "gmail_linked"
     private const val KEY_REFRESH_TOKEN = "browser_refresh_token"
     private const val KEY_CODE_VERIFIER = "pkce_code_verifier"
-    private const val KEY_PROCESSED_IDS = "processed_message_ids"
+    private const val KEY_PROCESSED_IDS = "processed_message_ids_v2"
     private const val MAX_STORED_IDS = 100
 
     private val httpClient by lazy {
@@ -254,7 +254,7 @@ object GmailEfectibankSync {
     ): Result<List<DetectedEfectibankPayment>> = withContext(Dispatchers.IO) {
         runCatching {
             val listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages" +
-                "?q=from:notificaciones@efectiva.com.pe&maxResults=5"
+                "?q=from:notificaciones@efectiva.com.pe%20newer_than:3d&maxResults=5"
             val listJson = getJson(listUrl, accessToken)
             val messagesArray = listJson.optJSONArray("messages") ?: return@runCatching emptyList()
 
@@ -268,11 +268,14 @@ object GmailEfectibankSync {
                 val msgUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages/$msgId?format=full"
                 val msgJson = getJson(msgUrl, accessToken)
                 val bodyText = extractReadableText(msgJson)
-                val payment = EfectibankNotificationListener.parseEfectibankNotification(bodyText)
+                val payment = EfectibankNotificationListener.parseEfectibankNotification(
+                    rawText = bodyText,
+                    requireBrandKeyword = false
+                )
                 if (payment != null) {
                     detected.add(payment)
+                    processedIds.add(msgId)
                 }
-                processedIds.add(msgId)
             }
 
             saveProcessedIds(context, processedIds)
@@ -311,6 +314,16 @@ object GmailEfectibankSync {
         val snippet = msgJson.optString("snippet")
         val payload = msgJson.optJSONObject("payload") ?: return snippet
         val collected = StringBuilder()
+        val headers = payload.optJSONArray("headers")
+        if (headers != null) {
+            for (i in 0 until headers.length()) {
+                val h = headers.optJSONObject(i) ?: continue
+                val name = h.optString("name")
+                if (name.equals("From", ignoreCase = true) || name.equals("Subject", ignoreCase = true)) {
+                    collected.append(h.optString("value")).append('\n')
+                }
+            }
+        }
         collectPayloadText(payload, collected)
         if (collected.isBlank()) {
             collected.append(snippet)

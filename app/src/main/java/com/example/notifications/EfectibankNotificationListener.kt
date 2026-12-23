@@ -34,11 +34,22 @@ object EfectibankPaymentBus {
     private const val KEY_LAST_TIME = "last_time"
     private const val DEDUPE_WINDOW_MS = 3 * 60 * 1000L
 
+    private val pendingQueue = ArrayDeque<DetectedEfectibankPayment>()
     private val _pendingPayment = MutableStateFlow<DetectedEfectibankPayment?>(null)
     val pendingPayment: StateFlow<DetectedEfectibankPayment?> = _pendingPayment.asStateFlow()
 
+    @Synchronized
     fun emit(payment: DetectedEfectibankPayment) {
-        _pendingPayment.value = payment
+        if (_pendingPayment.value == null) {
+            _pendingPayment.value = payment
+        } else {
+            pendingQueue.addLast(payment)
+        }
+    }
+
+    @Synchronized
+    fun emitAll(payments: List<DetectedEfectibankPayment>) {
+        payments.forEach { emit(it) }
     }
 
     fun emitFromIntent(intent: Intent?) {
@@ -47,18 +58,21 @@ object EfectibankPaymentBus {
         val note = intent.getStringExtra(EXTRA_PREFILL_NOTE)?.trim().orEmpty()
         val amount = amountText.toDoubleOrNull() ?: return
         if (amount <= 0.0) return
-        _pendingPayment.value = DetectedEfectibankPayment(
-            amount = amount,
-            amountText = amountText,
-            senderName = "",
-            note = note.ifBlank { "Efectibank" }
+        emit(
+            DetectedEfectibankPayment(
+                amount = amount,
+                amountText = amountText,
+                senderName = "",
+                note = note.ifBlank { "Efectibank" }
+            )
         )
         intent.removeExtra(EXTRA_PREFILL_AMOUNT)
         intent.removeExtra(EXTRA_PREFILL_NOTE)
     }
 
+    @Synchronized
     fun consume() {
-        _pendingPayment.value = null
+        _pendingPayment.value = pendingQueue.removeFirstOrNull()
     }
 
     fun isDuplicate(context: Context, signature: String): Boolean {
@@ -192,16 +206,21 @@ class EfectibankNotificationListener : NotificationListenerService() {
             options = setOf(RegexOption.IGNORE_CASE)
         )
         private val SENDER_REGEX = Regex(
-            pattern = """enviado\s+por\s*:?\s*([^\r\n]+)""",
+            pattern = """enviado\s+por\s*:?\s*([^\r\n]+?)(?=\s+monto\s+recibido|\r|\n|$)""",
             options = setOf(RegexOption.IGNORE_CASE)
         )
 
-        internal fun parseEfectibankNotification(rawText: String): DetectedEfectibankPayment? {
-            val lower = rawText.lowercase(Locale.ROOT)
-            val isEfectibank = lower.contains("efectiva.com.pe") ||
-                lower.contains("efectibank") ||
-                (lower.contains("efectiva") && (lower.contains("transferencia") || lower.contains("monto recibido")))
-            if (!isEfectibank) return null
+        internal fun parseEfectibankNotification(
+            rawText: String,
+            requireBrandKeyword: Boolean = true
+        ): DetectedEfectibankPayment? {
+            if (requireBrandKeyword) {
+                val lower = rawText.lowercase(Locale.ROOT)
+                val isEfectibank = lower.contains("efectiva.com.pe") ||
+                    lower.contains("efectibank") ||
+                    (lower.contains("efectiva") && (lower.contains("transferencia") || lower.contains("monto recibido")))
+                if (!isEfectibank) return null
+            }
 
             val amountMatch = AMOUNT_REGEX.find(rawText) ?: return null
             val normalizedNumber = amountMatch.groupValues[1].replace(",", "")

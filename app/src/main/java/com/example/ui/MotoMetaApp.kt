@@ -57,6 +57,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -190,24 +194,67 @@ fun MotoMetaApp(
     var showPaymentAccountsSheet by remember { mutableStateOf(false) }
 
     val pendingEfectibankPayment by EfectibankPaymentBus.pendingPayment.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var lastGmailSyncAt by remember { mutableStateOf(0L) }
     LaunchedEffect(currentUserId) {
         if (GmailEfectibankSync.isLinked(context)) {
             val activity = context.findActivity() ?: return@LaunchedEffect
+            lastGmailSyncAt = System.currentTimeMillis()
             val outcome = GmailEfectibankSync.authorizeAndSync(activity)
             if (outcome is GmailSyncOutcome.Synced) {
-                outcome.payments.firstOrNull()?.let { EfectibankPaymentBus.emit(it) }
+                EfectibankPaymentBus.emitAll(outcome.payments)
             }
         }
+    }
+    DisposableEffect(lifecycleOwner, currentUserId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && GmailEfectibankSync.isLinked(context)) {
+                val now = System.currentTimeMillis()
+                if (now - lastGmailSyncAt >= 15_000L) {
+                    lastGmailSyncAt = now
+                    val activity = context.findActivity()
+                    if (activity != null) {
+                        scope.launch {
+                            val outcome = GmailEfectibankSync.authorizeAndSync(activity)
+                            if (outcome is GmailSyncOutcome.Synced) {
+                                outcome.payments.firstOrNull()?.let { EfectibankPaymentBus.emit(it) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(pendingEfectibankPayment, uiState) {
         val payment = pendingEfectibankPayment ?: return@LaunchedEffect
         val snapshot = (uiState as? UiState.Success)?.data ?: return@LaunchedEffect
-        depositPreselectedGoalId = snapshot.goals.firstOrNull { !it.completed }?.id
-            ?: snapshot.goals.firstOrNull()?.id
-        depositPrefillAmount = payment.amountText
-        depositPrefillNote = payment.note
-        showDepositSheet = true
-        EfectibankPaymentBus.consume()
+        val targetGoal = snapshot.goals.firstOrNull { !it.completed }
+            ?: snapshot.goals.firstOrNull()
+        if (targetGoal != null) {
+            val cal = java.util.Calendar.getInstance()
+            val yr = cal.get(java.util.Calendar.YEAR)
+            val mo = cal.get(java.util.Calendar.MONTH) + 1
+            val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
+            EfectibankPaymentBus.consume()
+            viewModel.addDeposit(
+                goalId = targetGoal.id,
+                amount = payment.amount,
+                year = yr,
+                month = mo,
+                day = day,
+                note = payment.note
+            ) {
+                viewModel.notifyMessage("Pago Efectibank registrado: S/ ${payment.amountText} en ${targetGoal.title}")
+            }
+        } else {
+            depositPreselectedGoalId = null
+            depositPrefillAmount = payment.amountText
+            depositPrefillNote = payment.note
+            showDepositSheet = true
+            EfectibankPaymentBus.consume()
+        }
     }
 
     if (currentTab != MotoTab.HOME) {
