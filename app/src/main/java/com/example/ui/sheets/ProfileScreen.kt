@@ -334,8 +334,13 @@ private fun UserCard(userId: String, name: String, email: String?, photoUrl: Str
                     maxLines = 2
                 )
                 if (!email.isNullOrBlank()) {
-                    // Long e-mails wrap instead of being cut
-                    Text(email, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.78f), maxLines = 3)
+                    Text(
+                        text = email,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
                 }
             }
             IconButton(
